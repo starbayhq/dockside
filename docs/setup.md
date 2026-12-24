@@ -21,7 +21,7 @@ omarchy plugin update starbay.dockside
 omarchy restart shell
 ```
 
-Don’t skip the restart. Until then the old version keeps running, and what you open for the first time, such as the settings, may not work.
+Don’t skip the restart. Until then the old version keeps running, and what you open for the first time, such as the settings, may not work. If you update all plugins at once, a notification reminds you, and a click on it restarts the shell.
 
 ## Omarchy’s own dock
 
@@ -29,8 +29,8 @@ Omarchy has a dock too. The first time Dockside runs next to it, a welcome dialo
 
 | In the dialog | In the settings | What it does |
 | --- | --- | --- |
-| **Disable plugin** | **Plugin disabled** | Turns off the `omarchy.dock` plugin, so only Dockside shows. <kbd>Super</kbd> <kbd>M</kbd> and the **−** button in title bars minimize windows to Dockside. |
-| **Hide dock** | **Hidden** | Hides Omarchy’s dock and leaves its plugin running. Omarchy brings minimized windows back, and turns off <kbd>Super</kbd> <kbd>M</kbd> and **−** while its dock is hidden. |
+| **Turn it off** | **Off** | Turns off the `omarchy.dock` plugin, so only Dockside shows. <kbd>Super</kbd> <kbd>M</kbd> and the **−** button in title bars minimize windows to Dockside. |
+| **Hide it** | **Hidden** | Hides Omarchy’s dock and leaves its plugin running. Omarchy brings minimized windows back, and turns off <kbd>Super</kbd> <kbd>M</kbd> and **−** while its dock is hidden. |
 | **Keep both** | **Visible** | Changes nothing. |
 
 You can always minimize a window from its app’s menu in Dockside.

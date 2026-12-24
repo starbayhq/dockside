@@ -417,18 +417,7 @@ PanelWindow {
         }
       }
     }
-    // There is more this way.
-    Rectangle {
-      x: scroller.x
-      y: footer.y - height
-      width: scroller.width
-      height: Look.px(28)
-      visible: !scroller.atYEnd
-      gradient: Gradient {
-        GradientStop { position: 0; color: Util.alpha(card.color, 0) }
-        GradientStop { position: 1; color: card.color }
-      }
-    }
+    Fade { view: scroller; over: card.color }
 
     Footer {
       id: footer

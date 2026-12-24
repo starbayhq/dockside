@@ -10,10 +10,11 @@ ShellRoot {
   // What the shell tells its plugins. A story can set these.
   property var bar: null
   property bool sessionLocked: false
+  property string installed: ""
   Dock.Dockside {
     id: dock
     shell: root
-    manifest: ({ version: "1.2.3" })
+    manifest: ({ version: root.installed || dock.version })
   }
 
   // Every window of the dock that is up: the docks, what pops up from them and

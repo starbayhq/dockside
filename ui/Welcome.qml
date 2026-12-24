@@ -96,9 +96,8 @@ Item {
           var d = card.dock
           var tip = d.t(d.config.menuButton !== "hidden" ? "onboarding.settingsBody" : "onboarding.settingsBodyNoButton")
           if (!card.offers) return tip + "\n" + d.t("onboarding.terminal")
-          var out = [d.t(card.active ? "onboarding.turnOffBody" : d.config.onboardingAutoHid ? "onboarding.autoHidBody" : "onboarding.hiddenBody"),
-            d.t("onboarding.disableHint"), tip + "\n" + d.t("onboarding.restoreHint")]
-          if (card.expanded) out.push(d.t("onboarding.moreInfo") + "\n" + d.t("onboarding.privacy"))
+          var out = [d.t(card.active ? "onboarding.turnOffBody" : "onboarding.hiddenBody"), d.t("onboarding.later") + " " + tip]
+          if (card.expanded) out.push(d.t("onboarding.moreInfo"), d.t("onboarding.privacy"))
           return out.join("\n\n")
         }
       }

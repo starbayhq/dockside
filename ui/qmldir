@@ -8,6 +8,7 @@ Divider 1.0 Divider.qml
 DockArt 1.0 DockArt.qml
 DockRow 1.0 DockRow.qml
 DockWindow 1.0 DockWindow.qml
+Fade 1.0 Fade.qml
 FileDrop 1.0 FileDrop.qml
 FocusRing 1.0 FocusRing.qml
 Footer 1.0 Footer.qml

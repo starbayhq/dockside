@@ -83,7 +83,9 @@ test("other software knows the dock by Dockside's names", () => {
   assert.match(source("hooks/agent-hook"), /omarchy-shell dockside agent /)
 })
 
-test("the version is the changelog's latest", () => {
+test("the version is the same everywhere", () => {
   const latest = source("CHANGELOG.md").match(/^## \[?(\d+\.\d+\.\d+)/m)
   assert.equal(JSON.parse(source("manifest.json")).version, latest?.[1])
+  // The one that runs, to compare with the one that is installed.
+  assert.equal(source("Dockside.qml").match(/property string version: "(.+)"/)?.[1], latest?.[1])
 })

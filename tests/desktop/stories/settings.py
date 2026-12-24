@@ -3,7 +3,7 @@ OPTIONS = dict(settings=dict(iconSize=40, keep="this"), expected=[r"omarchy"])
 apps_and_folder()
 open_menu(spot("AppsButton")); click(text("Dockside settings")); until(lambda: "dockside-settings" in layers()); sleep(.4)
 picture("appearance")
-pages = [("Icons", "Icon size"), ("Behavior", "Dock position"), ("Workspaces", "Always show workspaces 1–5"), ("Folders", "Add"), ("About", "Version 1.2.3")]
+pages = [("Icons", "Icon size"), ("Behavior", "Dock position"), ("Workspaces", "Always show workspaces 1–5"), ("Folders", "Add"), ("About", "Version " + json.load(open(TREE + "/manifest.json"))["version"])]
 for name, sign in pages:
     ipc("settingsPage", name.lower()); text(sign); sleep(.2); picture(name.lower())
 

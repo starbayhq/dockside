@@ -129,4 +129,6 @@ Card {
       }
     }
   }
+  Fade { view: list; over: menu.color; atTop: true }
+  Fade { view: list; over: menu.color }
 }

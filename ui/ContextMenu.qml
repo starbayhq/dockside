@@ -34,7 +34,7 @@ Card {
     folded = ({})
     var index = entries.findIndex(function(e) { return e.defaultAction === true })
     currentIndex = index >= 0 ? index : entries.findIndex(function(e) { return usable(e) && !e.toggle })
-    view.contentY = 0
+    rowsView.contentY = 0
     gate.reset()
     Qt.callLater(menu.reveal)
   }
@@ -48,9 +48,9 @@ Card {
     column.forceLayout()
     // With the title above it, when there is room.
     var above = rows.itemAt(currentIndex - 1)
-    var top = above && above.header && row.height + above.height <= view.height ? above.y : row.y
-    if (top < view.contentY) view.contentY = top
-    else if (row.y + row.height > view.contentY + view.height) view.contentY = row.y + row.height - view.height
+    var top = above && above.header && row.height + above.height <= rowsView.height ? above.y : row.y
+    if (top < rowsView.contentY) rowsView.contentY = top
+    else if (row.y + row.height > rowsView.contentY + rowsView.height) rowsView.contentY = row.y + row.height - rowsView.height
   }
   function step(by) {
     var n = entries.length, index = currentIndex < 0 && by < 0 ? n : currentIndex
@@ -157,7 +157,7 @@ Card {
   }
 
   Flickable {
-    id: view
+    id: rowsView
     anchors.fill: parent
     anchors.margins: menu.margin + menu.borderTop
     contentHeight: column.implicitHeight
@@ -167,7 +167,7 @@ Card {
 
     Column {
       id: column
-      width: view.width
+      width: rowsView.width
       Repeater {
         id: rows
         model: menu.entries
@@ -320,18 +320,6 @@ Card {
     }
   }
 
-  // There is more this way.
-  component Fade: Rectangle {
-    property bool atTop: false
-    x: view.x
-    width: view.width
-    height: Look.px(22)
-    rotation: atTop ? 180 : 0
-    gradient: Gradient {
-      GradientStop { position: 0; color: Util.alpha(menu.color, 0) }
-      GradientStop { position: 1; color: menu.color }
-    }
-  }
-  Fade { y: view.y; atTop: true; visible: !view.atYBeginning }
-  Fade { y: view.y + view.height - height; visible: !view.atYEnd }
+  Fade { view: rowsView; over: menu.color; atTop: true }
+  Fade { view: rowsView; over: menu.color }
 }

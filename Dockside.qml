@@ -22,7 +22,13 @@ Item {
   property var shell: null
   property string omarchyPath: ""
   property var manifest: null
-  readonly property string version: manifest && manifest.version ? manifest.version : ""
+  // What runs here. After an update Omarchy goes on with the code it has until
+  // its shell restarts, and what is loaded later would come from the new files.
+  readonly property string version: "0.1.0"
+  readonly property string installed: manifest && manifest.version || version
+  readonly property bool outdated: installed !== version
+  onOutdatedChanged: if (outdated) root.notify(root.t("update.title", installed),
+    [root.t("update.restart"), "--sticky", "--exec", "omarchy", "restart", "shell"])
 
   // ---- settings -------------------------------------------------------------
 
@@ -55,7 +61,7 @@ Item {
 
   Strings { id: strings }
   function t(key, a1, a2) { return strings.t(key, a1, a2) }
-  function notify(text) { Quickshell.execDetached(["omarchy-notification-send", text]) }
+  function notify(text, more) { Quickshell.execDetached(["omarchy-notification-send", text].concat(more || [])) }
 
   // ---- displays -------------------------------------------------------------
 
