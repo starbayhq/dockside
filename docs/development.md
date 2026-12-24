@@ -41,7 +41,7 @@ journalctl --user --since "-10 s" | grep dockside
 node --test tests/
 ```
 
-This takes under a minute. It uses Node.js and Python, and what Omarchy installs. Tests that need something you don’t have are skipped.
+This takes under a minute. It uses Node.js and Python, and what Omarchy installs. Tests that need something you don’t have are skipped. On GitHub, those that need no desktop run for every push.
 
 | Folder | What it tests |
 | --- | --- |
