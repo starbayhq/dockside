@@ -16,7 +16,7 @@ The file is `~/.config/dockside/config.json`. It holds only what you changed, an
 }
 ```
 
-If the file has a mistake in it, Dockside keeps the settings it had and saves nothing until you fix it. If you change a setting in the file and on the dock at the same moment, the file wins and the dock tells you. Keys it doesn’t know stay in the file.
+If the file has a mistake in it, or you empty it, Dockside keeps the settings it had and saves nothing until you fix it. To go back to the defaults, delete the file. If you change a setting in the file just before the dock saves the same one, the file wins and the dock tells you. Keys it doesn’t know stay in the file.
 
 ## Appearance
 
@@ -31,7 +31,7 @@ If the file has a mistake in it, Dockside keeps the settings it had and saves no
 | `radius` | 0 to 32, used with `rounded` | 12 |
 | `density` | `relaxed`, `compact`, `dense` | `compact` |
 
-`blur` needs Hyprland’s own blur. If that is off, Dockside turns it on, with the values that Omarchy’s see-through bar and dock use, and other see-through windows are blurred too. Hyprland gets its own values back when you turn off `blur`, choose the background `none` or turn off Dockside.
+`blur` needs Hyprland’s own blur. If that is off, Dockside turns it on, with the values that Omarchy’s see-through bar and dock use, and other see-through windows are blurred too. Hyprland gets its own values back when you turn off `blur`, choose the background `none` or turn off Dockside, unless you changed them in the meantime.
 
 ## Icons
 

@@ -22,30 +22,38 @@ Item {
   property var written: null
   property bool saveFailed: false
 
-  // A slider changes many times a second: those share one save. `now` returns
-  // only once the change is on disk.
+  // A slider changes many times a second: those share one save. `now` says
+  // whether all of the change is on disk; what isn't has been given up.
   function change(patch, now) {
     if (!settings.loaded || settings.broken) { settings.failed(); return false }
     settings.pending = settings.merge(settings.pending, patch)
     settings.value = settings.merge(settings.saved, settings.pending)
-    if (now) return settings.save(true)
-    if (!soon.running) soon.start()
-    return true
+    if (!now) {
+      if (!soon.running) soon.start()
+      return true
+    }
+    settings.save()
+    var lost = Object.keys(patch).filter(function(k) { return !settings.same(settings.saved[k], patch[k]) })
+    if (!lost.length) return true
+    var rest = settings.merge(settings.pending)
+    lost.forEach(function(k) { delete rest[k] })
+    settings.keep(rest)
+    return false
   }
   function waiting() { return Object.keys(settings.pending).length > 0 }
   // Without a prototype, a key named __proto__ is a key like any other.
   function merge(a, b) { return Object.assign(Object.create(null), a, b) }
+  function same(a, b) { return JSON.stringify(a) === JSON.stringify(b) }
 
-  function save(now) {
-    soon.stop()
-    if (!settings.waiting()) return true
-    // The file may have changed a moment ago, before anything said so.
+  function save() {
+    if (!settings.waiting()) return
+    // The file may have changed a moment ago, before anything said so. Only a
+    // save by someone else in the millisecond from here on is lost.
     file.reload()
     file.waitForJob()
-    // Emptied or gone, maybe only until an editor has written it again.
-    if (gone.running && now) settings.keep({})
-    if (gone.running) soon.start()
-    if (gone.running || settings.broken || !settings.waiting()) return false
+    // While the file is gone or empty, what waits goes on waiting (take).
+    if (gone.running || settings.broken || !settings.waiting()) return
+    soon.stop()
     var next = settings.merge(settings.saved, settings.pending)
     var text = JSON.stringify(next, null, 2) + "\n"
     settings.pending = ({})
@@ -57,10 +65,9 @@ Item {
       settings.written = null
       settings.value = settings.saved
       settings.failed()
-      return false
+      return
     }
     settings.take(next, true)
-    return true
   }
 
   // Of the changes that wait to be saved, only these go on.
@@ -78,14 +85,16 @@ Item {
     // Whoever changed the same setting in the file meant it.
     var rest = settings.merge(settings.pending), before = settings.saved
     Object.keys(rest).forEach(function(k) {
-      if (JSON.stringify(next[k]) !== JSON.stringify(before[k])) delete rest[k]
+      if (!settings.same(next[k], before[k])) delete rest[k]
     })
     settings.saved = next
     settings.keep(rest)
     settings.loaded = true
+    if (settings.waiting() && !soon.running) soon.start()
   }
   // What it said before still counts, and nothing is saved over what it says now.
-  function refuse() {
+  function refuse(why) {
+    console.warn("[dockside] ignoring " + settings.path + " until it is fixed: " + why)
     gone.stop()
     settings.broken = true
     settings.keep({})
@@ -100,21 +109,27 @@ Item {
       var next = JSON.parse(text)
       if (!next || typeof next !== "object" || Array.isArray(next)) throw new Error("it must be a {…} object")
     } catch (e) {
-      settings.refuse()
-      console.warn("[dockside] ignoring " + settings.path + " until it is fixed: " + e.message)
+      settings.refuse(e.message)
       return
     }
     settings.take(next, true)
   }
-  // An editor may empty or replace the file for a moment while it saves.
-  function missing(exists) {
-    if (settings.loaded && settings.exists) gone.restart()
-    else settings.take({}, exists)
+  // An editor may empty or replace the file for a moment while it saves. If it
+  // stays gone, the defaults count. If it stays empty, a save went wrong.
+  function missing(empty) {
+    gone.empty = empty
+    if (!settings.loaded || !settings.exists) settings.take({}, empty)
+    else if (!gone.running) gone.start()
   }
 
   Component.onDestruction: settings.save()
   Timer { id: soon; interval: 200; onTriggered: settings.save() }
-  Timer { id: gone; interval: 1000; onTriggered: settings.take({}, false) }
+  Timer {
+    id: gone
+    property bool empty: false
+    interval: 1000
+    onTriggered: empty ? settings.refuse("it is empty") : settings.take({}, false)
+  }
 
   FileView {
     id: file
@@ -130,7 +145,7 @@ Item {
     onLoadFailed: function(error) {
       settings.written = null
       if (error === FileViewError.FileNotFound) settings.missing(false)
-      else settings.refuse()
+      else settings.refuse("it can't be read")
     }
     onSaveFailed: settings.saveFailed = true
   }

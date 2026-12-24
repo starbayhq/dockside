@@ -18,7 +18,20 @@ Item {
   readonly property var dock: dockWindow.dock
   readonly property var files: dock.files
   readonly property var folder: folderItem ? folderItem.folder : null
-  readonly property var listing: nested ? (below.item ? below.item.result : null) : folderItem ? folderItem.listing : null
+  readonly property var latest: nested ? (below.item ? below.item.result : null) : folderItem ? folderItem.listing : null
+  // While a file is dragged out everything stays as it was: a folder that
+  // changes would take the file, and with it the drag, away.
+  property var held: null
+  readonly property var listing: held || latest
+  function carry() {
+    held = listing
+    dockWindow.draggingOut = true
+  }
+  function dropped() {
+    held = null
+    dockWindow.draggingOut = false
+    dockWindow.closeFolder()
+  }
   // A closed stack knows the total but only owns a sample. Reserve the
   // card's space without creating clickable or draggable sample rows.
   readonly property bool loading: !listing || !!listing.sample
@@ -97,8 +110,6 @@ Item {
   property var rows: []
   property var liveEntries: []
   onEntriesChanged: {
-    // The file on its way out would go from under the drag. The popup closes after.
-    if (dockWindow.draggingOut) return
     liveEntries = entries
     if (Folders.sameFolderRows(rows, entries)) return
     rows = entries
@@ -153,6 +164,7 @@ Item {
   // Grows out of the dock each time it opens.
   property real grow: 0
   function startOpen() {
+    held = null
     trail = []
     hoveredEntry = null
     lookEntry = null
@@ -189,17 +201,16 @@ Item {
     Drag.imageSource: taken && thumb ? thumb.source : ""
     Drag.imageSourceSize: dragSize
     Drag.active: carried
-    Drag.onDragFinished: {
-      pop.dockWindow.draggingOut = false
-      pop.dockWindow.closeFolder()
-    }
+    Drag.onDragFinished: pop.dropped()
+    Component.onDestruction: if (carried && pop && pop.held) pop.dropped()
     DragHandler {
       id: drag
       target: null
       enabled: !!mouse.entry
       onActiveChanged: {
-        mouse.carried = active && mouse.path === mouse.pressedPath
-        if (mouse.carried) pop.dockWindow.draggingOut = true
+        const take = active && mouse.path === mouse.pressedPath
+        if (take) pop.carry()
+        mouse.carried = take
       }
     }
   }

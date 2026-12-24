@@ -28,6 +28,11 @@ function count({ home, put }) {
   return which => existsSync(join(home, "runs")) ? readFileSync(join(home, "runs"), "utf8").split("\n").filter(l => l && l.includes("--t3-only") === (which === "t3")).length : 0
 }
 
+async function reach(check, what) {
+  for (let i = 0; i < 120 && !check(); i++) await new Promise(done => setTimeout(done, 50))
+  assert.ok(check(), what)
+}
+
 for (const mode of ["wal", "delete"]) {
   test(`T3 Code's threads are read when its database changes, not in between (${mode})`, { skip: missing }, async t => {
     const { DatabaseSync } = await import("node:sqlite").catch(() => ({}))
@@ -89,6 +94,14 @@ test("a report by an agent's hook marks its window until it is seen or gone", { 
   assert.equal(await s.run(state), "working")
   await s.run(`agents.checkAgents()`)
   await s.until("Object.keys(agents.reports).length", 0)
+  // Not looked into while the dock is hidden, even if the display wakes, but as soon as it is out.
+  await s.run("dock.dockShown = false")
+  await s.run(`agents.reportAgent("two", "working", "4000009,${process.pid}")`)
+  await s.run("dock.displayAwake = false, dock.displayAwake = true")
+  await new Promise(done => setTimeout(done, 700))
+  assert.equal(await s.run("Object.keys(agents.reports).length"), 1)
+  await s.run("dock.dockShown = true")
+  await s.until("Object.keys(agents.reports).length", 0)
 })
 
 test("terminals are looked into less and less often, and not while the dock is hidden", { skip: missing }, async t => {
@@ -96,7 +109,7 @@ test("terminals are looked into less and less often, and not while the dock is h
   const s = await shell(t, body, files => { runs = count(files) })
   await s.run("dock.mappedWindows = [Object.assign({}, dock.term, { focused: true })]")
   await s.until("[agents.canStartAgent, agents.poll]", [true, true])
-  while (!runs("windows")) await new Promise(done => setTimeout(done, 50))
+  await reach(() => runs("windows"), "never looked into")
   await s.until("agents.procScanInterval", 5000)
   // The same answer again and again: 5, 10, 20, then 30 seconds.
   for (const [step, wait] of [[1, 10000], [2, 20000], [3, 30000], [3, 30000]]) {
@@ -110,5 +123,5 @@ test("terminals are looked into less and less often, and not while the dock is h
   assert.equal(runs("windows"), before)
   assert.equal(await s.run("agents.seen"), false)
   await s.run("dock.dockShown = true")
-  while (runs("windows") === before) await new Promise(done => setTimeout(done, 50))
+  await reach(() => runs("windows") > before, "not looked into again")
 })

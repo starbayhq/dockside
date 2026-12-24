@@ -27,3 +27,9 @@ until(up); sleep(.5); dispatch('hl.dsp.window.move({ x = 300, y = 335 })'); unti
 dispatch('hl.dsp.window.move({ x = 300, y = 50 })'); until(up)
 # Without one there is nothing to look for.
 dispatch('hl.dsp.window.float({ action = "off" })'); until(up, False); until(lambda: run("dock.windows[0].source.lastIpcObject.floating"), False)
+
+# Moved while nobody asked where it is: smart hiding starts with where it is now.
+save(autohide="always", onboardingSeen=True); sleep(.5)
+dispatch('hl.dsp.window.float({ action = "on" })'); dispatch('hl.dsp.window.move({ x = 300, y = 50 })'); sleep(.5)
+save(autohide="smart", onboardingSeen=True); until(up)
+dispatch('hl.dsp.window.move({ x = 300, y = 335 })'); until(up, False)

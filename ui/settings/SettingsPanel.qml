@@ -63,12 +63,14 @@ PanelWindow {
     Keys.onUpPressed: panel.step(-1)
     Keys.onDownPressed: panel.step(1)
     // Tab goes through the page, which follows. When what had the keyboard is
-    // gone, such as a folder's button, it comes back here.
+    // gone or hidden, such as a folder's button, it comes back here.
     readonly property Item focused: Window.activeFocusItem
+    readonly property bool lost: !focused || focused === Window.contentItem || !focused.visible || !focused.enabled
     onFocusedChanged: Qt.callLater(card.follow)
+    onLostChanged: Qt.callLater(card.follow)
     function follow() {
       if (!panel.visible) return
-      if (!focused || focused === Window.contentItem) forceActiveFocus()
+      if (lost) forceActiveFocus()
       else scroller.reveal(focused)
     }
 
@@ -158,7 +160,11 @@ PanelWindow {
         for (var p = item; p !== column; p = p.parent) if (!p) return
         var room = Look.px(40), at = item.mapToItem(contentItem, 0, 0).y
         contentY = Math.max(0, Math.min(at - room, Math.max(contentY, at + item.height + room - height)))
+        followedTo = contentY
       }
+      // Something above can push it away, unless the user has scrolled since.
+      property real followedTo: -1
+      onContentHeightChanged: if (contentY === followedTo) Qt.callLater(card.follow)
 
       Item {
         id: column

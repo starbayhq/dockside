@@ -77,7 +77,12 @@ To turn Dockside off without removing it, show Omarchy’s dock again in the sam
 omarchy plugin disable starbay.dockside
 ```
 
-With both docks off, nothing shows your minimized windows. They are still there. To get them back, run `omarchy plugin enable starbay.dockside`, or the same with `omarchy.dock`.
+With both docks off, nothing shows your minimized windows. They are still there. To get them back, turn Dockside on again, or Omarchy’s dock.
+
+```sh
+omarchy plugin enable omarchy.dock
+omarchy dock visibility first-app
+```
 
 ## What it uses
 

@@ -26,3 +26,11 @@ run("dock.setOption('minimizedPreviews', false)"); until(pictures, 0); run("dock
 run("dock.settings.change({ autohide: 'always' })"); until(lambda: run("dock.dockWindows[0].shown"), False)
 goto(1); ipc("minimize"); until(lambda: run("dock.minimizedWindows.length"), 2); sleep(11); assert pictures() == 1
 point(480, 538); until(pictures, 2)
+# The screen is locked just as one is taken: it is taken after.
+run("dock.settings.change({ autohide: 'off' })"); until(lambda: run("dock.dockWindows[0].shown"))
+run("""(() => { let g = null; const look = i => { if (named(i) === 'MinimizedGroup') g = i; Array.from(i.children).forEach(look) }
+  look(dock.dockWindows[0].contentItem)
+  const lock = () => { if (g.subject) { g.subjectChanged.disconnect(lock); root.sessionLocked = true } }
+  g.subjectChanged.connect(lock); return true })()""")
+window("foot", 1); ipc("minimize"); until(lambda: run("root.sessionLocked")); sleep(1); assert pictures() == 2
+run("root.sessionLocked = false"); until(pictures, 3)

@@ -90,6 +90,43 @@ test("settings: a change on its way never overwrites what was written to the fil
   await s.until("[settings.value, Object.keys(settings.pending).length]", [{ size: 43, pins: ["e"] }, 0])
   assert.deepEqual(JSON.parse(read()), { size: 43, pins: ["e"] })
   assert.equal(await s.run("root.failures"), 2)
+  // At once: half of it is lost to the file, and that is not a success.
+  const now = (patch, text) => s.run(`other.setText(${JSON.stringify(text)}), settings.change(${JSON.stringify(patch)}, true)`)
+  assert.equal(await now({ size: 44, pins: ["x"] }, `{ "size": 43, "pins": ["f"] }`), false)
+  assert.deepEqual(JSON.parse(read()), { size: 44, pins: ["f"] })
+  assert.deepEqual(await s.run("[settings.value, root.failures]"), [{ size: 44, pins: ["f"] }, 3])
+  assert.equal(await now({ size: 45 }, `{ "size": 44, "pins": ["g"] }`), true)
+  assert.deepEqual(JSON.parse(read()), { size: 45, pins: ["g"] })
+})
+
+test("settings: a file that is gone or empty for good settles, and what waits with it", { skip: missing }, async t => {
+  const s = await shell(t, body, ({ put }) => put(at, `{ "size": 40 }`))
+  const file = join(s.home, at)
+  await s.until("settings.value.size", 40)
+  // Gone, with changes under way all the time: the defaults, and the new setting.
+  rmSync(file)
+  for (const position of ["left", "right", "top"]) await s.run(`settings.change({ position: "${position}" })`)
+  assert.equal(await s.run(`settings.change({ opacity: 1 }, true)`), false)
+  assert.deepEqual(await s.run("[settings.value, root.failures]"), [{ size: 40, position: "top" }, 1])
+  await s.until("[settings.value, Object.keys(settings.pending).length]", [{ position: "top" }, 0], 2500)
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { position: "top" })
+  // Empty, as after a save on a full disk: nothing is taken for a wish.
+  await s.run("settings.change({ size: 41 }, true)")
+  writeFileSync(file, "")
+  await s.run("settings.change({ size: 42 })")
+  await s.until("[settings.broken, settings.value, root.failures]", [true, { position: "top", size: 41 }, 2], 2500)
+  assert.equal(await s.run("settings.change({ size: 43 }, true)"), false)
+  assert.equal(readFileSync(file, "utf8"), "")
+  rmSync(file)
+  await s.until("[settings.broken, settings.value]", [false, {}], 2500)
+  assert.equal(await s.run("settings.change({ size: 44 }, true)"), true)
+})
+
+test("settings: an empty file from the start is as good as none", { skip: missing }, async t => {
+  const s = await shell(t, body, ({ put }) => put(at, ""))
+  assert.deepEqual(await s.run("[settings.loaded, settings.broken, settings.value]"), [true, false, {}])
+  assert.equal(await s.run("settings.change({ size: 44 }, true)"), true)
+  assert.deepEqual(JSON.parse(readFileSync(join(s.home, at), "utf8")), { size: 44 })
 })
 
 test("settings: closing saves what waits, but not over a mistake", { skip: missing }, async t => {

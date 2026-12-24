@@ -136,7 +136,46 @@ assert(move({ 4, 3, 2, 1 }))
 assert(saved(1):find("scrolling") and assert(io.open(other)):read("a") == "mine")
 assert(shell('ls "' .. state .. 'workspace-layouts"') == "1.lua\n")
 
--- The new layout can't be saved: all goes back, and what doesn't is said.
+-- A full disk, from the first new file on or once everything moves: the layouts
+-- stay what they were, as nothing has to be written to go back.
+local function files() return shell('cd "' .. state .. 'workspace-layouts" && ls') end
+local open_file = io.open
+local function full()
+  io.open = function(name, mode)
+    local file, problem, code = open_file(name, mode)
+    if not file or mode ~= "wb" then return file, problem, code end
+    return { write = function() return file end, close = function() file:close() return nil, "No space left on device" end }
+  end
+end
+for _, when in ipairs({ "from the start", "later" }) do
+  fresh()
+  save(2, "floating")
+  if when == "later" then
+    local calls = 0
+    o.workspace_mode = function(spec)
+      layouts[tonumber(spec.workspace)] = spec.mode
+      full()
+      calls = calls + 1
+      if calls == 2 then error("no") end
+    end
+  else
+    full()
+  end
+  assert(not move({ 4, 3, 2, 1 }))
+  io.open = open_file
+  untouched()
+  assert(saved(2):find('"2", mode = "floating"') and files() == "2.lua\n4.lua\n", files())
+  assert(not said:find("put everything back", 1, true))
+end
+-- One of the old layouts can't step aside.
+fresh()
+shell('mkdir -p "' .. path(4) .. '.dockside-old/full"')
+assert(not move({ 4, 3, 2, 1 }))
+untouched()
+shell('rm -r "' .. path(4) .. '.dockside-old"')
+assert(files() == "4.lua\n")
+
+-- The new layout can't be saved: nothing moves. What doesn't go back is said.
 fresh()
 shell('mkdir -p "' .. path(1) .. '.dockside/full"')
 assert(not move({ 4, 3, 2, 1 }))

@@ -118,7 +118,9 @@ Item {
       focusHistory: typeof ipc.focusHistoryID === "number" ? ipc.focusHistoryID : -1 })
   }
 
-  // Hyprland says that a window moved, but not where to.
+  // Hyprland says that a window moved, but not where to. Nobody asked while the
+  // dock had no use for it.
+  onWatchPlacesChanged: if (watchPlaces) refresh()
   function refresh() { soon.restart() }
   Timer { id: soon; interval: 120; onTriggered: Hyprland.refreshToplevels() }
   // Nor does it say when a floating window is dragged about or resized, so look

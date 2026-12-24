@@ -3,9 +3,9 @@
 --
 -- Omarchy turns Hyprland's blur off when neither its own dock nor its bar is
 -- see-through. Then this turns on the glass that Omarchy uses for them, and puts
--- back what was there once the dock is gone or its blur is off. Blur that is on
--- already stays as the user set it. Omarchy's glass does nothing where the
--- session renders on the CPU.
+-- back what was there once the dock is gone or its blur is off, unless someone
+-- has changed it since. Blur that is on already stays as the user set it.
+-- Omarchy's glass does nothing where the session renders on the CPU.
 local blur, ignore, xray, owner = ...
 
 local KEYS = { "enabled", "size", "passes", "new_optimizations", "xray", "contrast", "brightness", "noise", "vibrancy",
@@ -15,19 +15,25 @@ local mine = _G.dockside_blur or {}
 _G.dockside_blur = mine
 mine.owner = owner
 
+local function values()
+  local now = {}
+  for _, key in ipairs(KEYS) do now[key] = hl.get_config("decoration.blur." .. key) end
+  return now
+end
 local function restore()
   if not mine.before then return end
-  hl.config({ decoration = { blur = mine.before } })
-  mine.before = nil
+  local now, untouched = values(), true
+  for _, key in ipairs(KEYS) do untouched = untouched and now[key] == mine.glass[key] end
+  if untouched then hl.config({ decoration = { blur = mine.before } }) end
+  mine.before, mine.glass = nil, nil
 end
 
 if not blur then
   restore()
 elseif not mine.before and not hl.get_config("decoration.blur.enabled") then
-  local before = {}
-  for _, key in ipairs(KEYS) do before[key] = hl.get_config("decoration.blur." .. key) end
-  mine.before = before
+  mine.before = values()
   pcall(function() require("default.hypr.glass")() end)
+  mine.glass = values()
 end
 
 local look = table.concat({ tostring(blur), tostring(ignore), tostring(xray) }, ":")

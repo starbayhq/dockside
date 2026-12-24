@@ -42,3 +42,17 @@ sleep(.2); picture("by-keys")
 key("Down"); text("Icon size"); until(focus, "Card"); tab_to("Icon size"); key("Left"); until(lambda: saved().get("iconSize"), 39)
 ipc("settingsPage", "folders"); text("Add"); tab_to("Remove"); key("Return"); until(lambda: saved()["folders"], [])
 until(focus, "Card"); key("Escape"); until(lambda: "dockside-settings" in layers(), False)
+
+# What has the keyboard is hidden by a click: the keyboard goes back to the panel.
+ipc("settingsPage", "appearance"); until(lambda: "dockside-settings" in layers()); text("Dock shadow"); tab_to("Dock shadow")
+click(text("None")); until(lambda: saved().get("background"), "none"); until(focus, "Card")
+key("space"); sleep(.3); assert "shadow" not in saved(), "a hidden switch still works"
+# What has the keyboard stays in view as folders fill the page.
+for n in range(14): os.makedirs(f"{HOME}/many/{n}")
+run("dock.settings.change({ folders: %s })" % json.dumps([dict(path=f"~/many/{n}") for n in range(12)]))
+ipc("settingsPage", "folders"); until(lambda: run("dock.config.folders.length"), 12); tab_to("TextInput")
+for n in (12, 13):
+    type_in(f"~/many/{n}"); key("Return"); until(lambda: len(saved()["folders"]), n + 1); sleep(.3)
+    assert focus() == "TextInput"
+    x, y, w, h = rect("TextInput"); px, py, pw, ph = layers()["dockside-settings"]
+    assert py < y and y + h < py + ph - 42, "out of view"

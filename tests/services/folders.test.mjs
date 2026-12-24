@@ -60,27 +60,28 @@ test("a stack keeps the first three, and a closed folder asks for nothing", { sk
 })
 
 test("dropped files are copied in, also when the shell ends meanwhile, and a failure is told", { skip: missing }, async t => {
-  const s = await shell(t, `property var dirty: []
-  Services.Files {
-    id: files
+  const s = await shell(t, `Loader { id: loader; active: true; sourceComponent: Services.Files {
     dock: QtObject {
       property var theme: ({ named: {}, css: c => "#123456", svg: s => s, backdrop: "#000000" })
       function t(key, a1) { return a1 ? key + " " + a1 : key }
     }
-    onDirty: function(dir) { root.dirty = root.dirty.concat([dir]) }
-  }`, ({ put }) => {
+  } }
+  property alias files: loader.item`, ({ put }) => {
     put("one file", "1"); put("two", "2"); put("into/two", "old")
     chmodSync(put("omarchy-notification-send", '#!/bin/sh\necho "$1" >> "$HOME/said"\n'), 0o755)
   })
   const there = file => existsSync(join(s.home, file))
   const wait = async file => { for (let i = 0; i < 200 && !there(file); i++) await new Promise(done => setTimeout(done, 20)); assert.ok(there(file), file) }
   await s.run(`files.copyInto({ path: "~/into/" }, [Quickshell.env("HOME") + "/one file", Quickshell.env("HOME") + "/two"])`)
-  await s.until("root.dirty", [join(s.home, "into")])
-  for (const file of ["one file", "two 2"]) assert.ok(there("into/" + file), file)
+  for (const file of ["one file", "two 2"]) await wait("into/" + file)
   assert.equal(there("said"), false)
   await s.run(`files.copyInto({ path: "~/absent" }, [Quickshell.env("HOME") + "/two"])`)
   await wait("said")
   assert.equal(readFileSync(join(s.home, "said"), "utf8"), "drop.copyFailed\n")
+  // The last folder leaves the dock right after the drop.
+  await s.run(`files.copyInto({ path: "~/into" }, [Quickshell.env("HOME") + "/two"]), loader.active = false`)
+  await wait("into/two 3")
+  await s.run("loader.active = true")
   // The shell goes in the middle of a copy.
   chmodSync(s.put("cp", '#!/bin/sh\ntouch "$HOME/copying"\nsleep .6\nexec /usr/bin/cp "$@"\n'), 0o755)
   await s.run(`files.copyInto({ path: "~/into" }, [Quickshell.env("HOME") + "/said"])`)
@@ -88,5 +89,5 @@ test("dropped files are copied in, also when the shell ends meanwhile, and a fai
   await s.run("Qt.quit()").catch(() => {})
   await wait("into/said")
   await new Promise(done => setTimeout(done, 100))
-  assert.deepEqual(readdirSync(join(s.home, "into")).sort(), ["one file", "said", "two", "two 2"])
+  assert.deepEqual(readdirSync(join(s.home, "into")).sort(), ["one file", "said", "two", "two 2", "two 3"])
 })

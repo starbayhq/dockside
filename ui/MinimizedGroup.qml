@@ -83,7 +83,7 @@ Item {
   onWantedChanged: { tired.expired = false; if (tired.running) tired.restart(); Qt.callLater(tray.next) }
 
   readonly property var awake: dock.outputs.awake
-  onAwakeChanged: next()
+  onAwakeChanged: Qt.callLater(tray.next)
   function mayTake(tile) {
     return tile && tile.wantsPicture && dock.outputs.mayCapture(dockWindow.monitor) && dock.outputs.mayCapture(tile.win.monitor)
   }
@@ -96,12 +96,15 @@ Item {
       // Each gets a first try before any gets a second.
       if (mayTake(tile) && (!best || tile.tries < best.tries)) best = tile
     }
-    if (best) best.tries++
     subject = best
   }
+  // A lock or a display that goes off in between doesn't count as a try.
   function taken(tile, picture) {
     if (subject !== tile) return
-    if (picture && picture.url && mayTake(tile)) tile.picture = picture
+    if (mayTake(tile)) {
+      if (picture && picture.url) tile.picture = picture
+      else tile.tries++
+    }
     subject = null
     Qt.callLater(tray.next)
   }

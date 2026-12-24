@@ -30,23 +30,23 @@ local function remove(path)
   assert(ok or code == ABSENT, problem)
 end
 
--- In place of the old file at once, or not at all.
-local function write(path, text)
-  if not text then return remove(path) end
-  local new = path .. ".dockside"
+local function layoutFile(id) return state .. "workspace-layouts/" .. id .. ".lua" end
+
+-- The new layouts are all written next to the old ones before anything changes,
+-- and the old ones only step aside until it is done. So from then on files only
+-- change names, back and forth, which works on a full disk too.
+local NEW, OLD = ".dockside", ".dockside-old"
+local staged, aside = {}, {}
+
+local function stage(path, text)
   -- Whatever has this name is left over, or a link to a file of someone else's.
-  remove(new)
-  local file = assert(io.open(new, "wb"))
+  remove(path .. NEW)
+  local file = assert(io.open(path .. NEW, "wb"))
+  staged[path] = true
   local ok, problem = file:write(text)
   local closed, trouble = file:close()
-  if ok and closed then ok, problem = os.rename(new, path) end
-  if not (ok and closed) then
-    os.remove(new)
-    error(problem or trouble)
-  end
+  assert(ok and closed, problem or trouble)
 end
-
-local function layoutFile(id) return state .. "workspace-layouts/" .. id .. ".lua" end
 
 local function setLayout(id, mode)
   assert(o.workspace_mode({ workspace = tostring(id), mode = mode }) ~= false)
@@ -100,6 +100,21 @@ local function move(from, to)
   table.insert(undo, function() renumber(to, from) end)
 end
 
+-- What is there makes room for the staged file, or for none.
+local function swap(path, exists)
+  if exists then
+    assert(os.rename(path, path .. OLD))
+    aside[path] = true
+  end
+  table.insert(undo, function()
+    if exists then assert(os.rename(path .. OLD, path)) aside[path] = nil else remove(path) end
+  end)
+  if staged[path] then
+    assert(os.rename(path .. NEW, path))
+    staged[path] = nil
+  end
+end
+
 local function reorder()
   check()
 
@@ -108,6 +123,11 @@ local function reorder()
   for _, id in ipairs(ids) do
     files[id] = read(layoutFile(id))
     modes[id] = files[id] and assert(files[id]:match('mode = "(%a+)"'), "Unknown layout file") or default
+  end
+  for from, to in pairs(target) do
+    if files[from] and files[from] ~= files[to] then
+      stage(layoutFile(to), (files[from]:gsub('workspace = "%d+"', 'workspace = "' .. to .. '"')))
+    end
   end
 
   local spare = 100
@@ -120,10 +140,7 @@ local function reorder()
   move(spare, ids[#ids])
 
   for from, to in pairs(target) do
-    if files[from] ~= files[to] then
-      table.insert(undo, function() write(layoutFile(to), files[to]) end)
-      write(layoutFile(to), files[from] and files[from]:gsub('workspace = "%d+"', 'workspace = "' .. to .. '"'))
-    end
+    if files[from] ~= files[to] then swap(layoutFile(to), files[to] ~= nil) end
     if modes[from] ~= modes[to] then
       table.insert(undo, function() setLayout(to, modes[to]) end)
       setLayout(to, modes[from])
@@ -138,6 +155,10 @@ if not ok then
     local back, trouble = pcall(undo[i])
     if not back then print("[dockside] Could not put everything back: " .. tostring(trouble)) end
   end
+end
+for path in pairs(staged) do os.remove(path .. NEW) end
+if ok then
+  for path in pairs(aside) do os.remove(path .. OLD) end
 end
 hl.dispatch(hl.dsp.event("dockside " .. token .. (ok and " ok" or " failed")))
 return hl.dsp.no_op()

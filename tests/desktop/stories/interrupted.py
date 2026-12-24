@@ -22,6 +22,18 @@ os.rename(HOME + "/Downloads/b.txt", HOME + "/Downloads/z.txt"); text("z.txt"); 
 sleep(.4); assert asked() == [] and opened()
 click(text("a.txt")); until(asked, [f"xdg-open {HOME}/Downloads/a.txt"]); until(opened, False)
 
+# The folder changes while a file is dragged out of it, onto another folder: the drag goes on, and the dock after it.
+os.makedirs(HOME + "/Into"); run("dock.addFolder('~/Into')"); until(lambda: len(rects("FolderIcon")), 2)
+busy = lambda: run("[dock.dockWindows[0].draggingOut, dock.dockWindows[0].folderOpen, dock.dockWindows[0].fitFrozen]")
+for n, many in enumerate((1, 9)): # Still a fan, then too many for one.
+    name = ("a.txt", "z.txt")[n]
+    click(spot("FolderIcon")); until(opened); at = text(name); sleep(.3)
+    drag(at, spot("FolderIcon", 1), hold=.3, drop=False); until(lambda: busy()[0])
+    for i in range(many): put(f"Downloads/{n}{i}.txt")
+    sleep(.8); pointer.move(*spot("FolderIcon", 1)); sleep(.3); pointer.button(0)
+    until(busy, [False] * 3); until(lambda: name in os.listdir(HOME + "/Into")); away()
+run("dock.editFolder(1, null)"); until(lambda: len(rects("FolderIcon")), 1); sleep(.5)
+
 # A copy goes on when the folder leaves the dock, and says so if it fails.
 records("omarchy-notification-send"); os.remove(HOME + "/asked")
 put("bin/cp", '#!/bin/bash\nsleep .6\nexec /usr/bin/cp "$@"\n', 0o755)

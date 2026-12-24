@@ -17,7 +17,7 @@ Item {
   readonly property bool seen: dock.dockShown
   onSeenChanged: if (seen) {
     agents.scanSoon(2000)
-    if (aliveTimer.running) agents.checkAgents()
+    agents.checkAgents()
   }
   readonly property var mappedWindows: dock.mappedWindows
   readonly property var windows: dock.windows
@@ -357,7 +357,7 @@ Item {
     }
   }
   function checkAgents() {
-    if (!agents.agentStatusActive) return
+    if (!agents.agentStatusActive || !agents.seen || !Object.keys(agents.reports).length) return
     var now = Date.now()
     var expired = Object.keys(agents.reports).filter(function(k) { return now - agents.reports[k].updated > 86400000 })
     if (expired.length) {
