@@ -24,7 +24,7 @@ Item {
   property var manifest: null
   // What runs here. After an update Omarchy goes on with the code it has until
   // its shell restarts, and what is loaded later would come from the new files.
-  readonly property string version: "0.1.0"
+  readonly property string version: "0.1.1"
   readonly property string installed: manifest && manifest.version || version
   readonly property bool outdated: installed !== version
   // Transient, or it would be back after the restart.

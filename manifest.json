@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "starbay.dockside",
   "name": "Dockside",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": "Starbay",
   "license": "MIT",
   "description": "A light dock that groups your open apps by workspace, with live previews, folders and the apps you keep.",

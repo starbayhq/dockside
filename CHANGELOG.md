@@ -2,6 +2,12 @@
 
 What changed in Dockside, newest first.
 
+## 0.1.1
+
+24 December 2026.
+
+- Edits to the settings file count at once on a fresh install too. Before, the dock could miss them until it saved a setting itself or started again.
+
 ## 0.1.0
 
 24 December 2026. The first version.
