@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img">
+  <title>Dockside</title>
+  <desc>Sunrise behind a pier with three posts along its edge.</desc>
+  <style>.shape{fill:#11181a}.light{fill:#e1662d}.edge{fill:#d66382}.facet{fill:#23665c}.lamp{fill:#e1662d}.core{fill:none}@media (prefers-color-scheme:dark){.shape{fill:#fff1d8}.light{fill:#ffab73}.edge{fill:#e7a0af}.facet{fill:#80c1b2}.lamp{fill:#ffab73}.core{fill:#fff1d8}}</style>
+  <path class="light" d="M6 30A27 27 0 0 1 60 30Z"/>
+  <path class="shape" d="M2 48H6V42H18V48L36 46V36H48V44L66 42V24L78 18 84 24V39L92 38V54H84V72H66V54L48 54V69H36V55L18 57V66H6V58H2Z"/>
+  <path class="light" d="M18 78H78L48 90Z"/>
+</svg>
