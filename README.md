@@ -108,7 +108,8 @@ their files on your computer.
 ## Part of Starbay
 
 Dockside is part of [**Deck**](https://deck.starbayhq.com/), a personal Linux
-workstation built on Omarchy. Deck doesn’t include it yet.
+workstation built on Omarchy. Deck installs it turned off, and
+`./enable.sh dockside` in the Deck folder turns it on.
 
 [Starbay](https://www.starbayhq.com/) is a home for independent, open-source
 projects for personal computing, developer productivity and AI. Its other
