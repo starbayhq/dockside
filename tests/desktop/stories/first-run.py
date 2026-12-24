@@ -33,4 +33,4 @@ until(lambda: shows("Welcome")); text("Keep hidden"); picture("asked-beforehand"
 
 # Omarchy has installed another version and goes on with this one: said once, with a way on.
 records("omarchy-notification-send"); run("root.installed = '9.9.9'")
-until(asked, ["omarchy-notification-send Dockside 9.9.9 is installed Click to restart Omarchy’s shell. Until then the old version keeps running, and parts of it may not open. --sticky --exec omarchy restart shell"])
+until(asked, ["omarchy-notification-send Dockside 9.9.9 is installed Click to restart Omarchy’s shell. Until then the old version keeps running, and parts of it may not open. --sticky --transient --exec omarchy restart shell"])

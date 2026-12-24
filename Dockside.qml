@@ -27,8 +27,9 @@ Item {
   readonly property string version: "0.1.0"
   readonly property string installed: manifest && manifest.version || version
   readonly property bool outdated: installed !== version
+  // Transient, or it would be back after the restart.
   onOutdatedChanged: if (outdated) root.notify(root.t("update.title", installed),
-    [root.t("update.restart"), "--sticky", "--exec", "omarchy", "restart", "shell"])
+    [root.t("update.restart"), "--sticky", "--transient", "--exec", "omarchy", "restart", "shell"])
 
   // ---- settings -------------------------------------------------------------
 

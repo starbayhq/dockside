@@ -60,7 +60,11 @@ Item {
   property var known: new Map()
   property string placed: ""
 
+  // What was still to be read when the dock goes comes too late.
+  property bool alive: true
+
   function read() {
+    if (!tracker.alive) return
     var known = new Map(), places = [], floating = false
     var mapped = []
     Hyprland.toplevels.values.forEach(function(t) {
@@ -264,6 +268,6 @@ Item {
     })
     tracker.still = []
   }
-  Component.onDestruction: tracker.flushStill()
+  Component.onDestruction: { alive = false; flushStill() }
   Timer { id: animateAgain; interval: 400; onTriggered: tracker.flushStill() }
 }
