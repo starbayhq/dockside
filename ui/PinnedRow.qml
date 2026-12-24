@@ -22,7 +22,9 @@ DockRow {
   readonly property int to: {
     if (from < 0 || dockWindow.dropsOff) return from
     const p = dockWindow.along(mapFromItem(dockWindow.contentItem, dockWindow.dragAt.x, dockWindow.dragAt.y))
-    return Math.max(0, Math.min(dockWindow.fit.pins - 1, Math.floor(p / dockWindow.cellSize)))
+    // The plan is still the one from before the drag, but an app can have opened.
+    const count = Math.min(dockWindow.fit.pins, dockWindow.pins.length)
+    return Math.max(0, Math.min(count - 1, Math.floor(p / dockWindow.cellSize)))
   }
   function shift(index) {
     if (from < 0) return 0

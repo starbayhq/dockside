@@ -84,6 +84,6 @@ Copy `i18n/en.json` to `i18n/<code>.json`, with the code that Omarchy has in `~/
 
 ## Releases
 
-1. Add what changed to `CHANGELOG.md` under a new version, and put the same version in `manifest.json`. A test checks that they match.
+1. Add what changed to `CHANGELOG.md` under a new version, and put the same version in `manifest.json` and `Dockside.qml`. A test checks that they match.
 2. Run the tests, and make the pictures again if the dock looks different.
 3. Commit, and tag the commit with `v` and the version.

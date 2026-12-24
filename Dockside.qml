@@ -142,7 +142,8 @@ Item {
   }
   // To the place of another one.
   function movePin(key, other) {
-    settings.change({ pins: Config.movePin(config.pins, key, config.pins.indexOf(other)) })
+    var to = config.pins.indexOf(other)
+    if (to >= 0) settings.change({ pins: Config.movePin(config.pins, key, to) })
   }
   // Goes to the app, brings it back, or starts it.
   function openPin(key, ws) {

@@ -34,8 +34,12 @@ MouseArea {
     else if (containsMouse) picked()
     moved = false
   }
-  onCanceled: { if (moved) dockWindow.cancelDrag(); moved = false }
-  // The app closed, or was taken off the dock, with its icon in the hand. Later,
-  // as the drag's end lays out the row this icon is just leaving.
-  Component.onDestruction: if (moved && dockWindow) Qt.callLater(dockWindow.cancelDrag)
+  // Its icon went away or lost its place while it was in the hand. Later, as the
+  // drag's end lays out the row, which is just changing.
+  function letGo() {
+    if (moved && dockWindow) Qt.callLater(dockWindow.cancelDrag)
+    moved = false
+  }
+  onCanceled: letGo()
+  Component.onDestruction: letGo()
 }

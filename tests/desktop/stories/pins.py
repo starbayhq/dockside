@@ -38,8 +38,22 @@ away(); sleep(.4); drag(place(1), place(0)); until(pins, ["nvim", "foot", "btop"
 away(); sleep(.4); drag(place(0), place(1)); until(pins, ["foot", "nvim", "btop"])
 away(); sleep(.4); drag(place(1), (place(1)[0], 200)); until(pins, ["foot", "btop"])
 until(lambda: saved()["pins"], ["not.installed", "foot", "btop"])
+# One opens while another is dragged past it: that one goes after the last that is left, and is never lost.
+def keep(*names): run("dock.settings.change({ pins: %s })" % json.dumps(names))
+dragging = lambda: run("dock.dockWindows[0].dragging")
+def let_go():
+    # A window that opened has the pointer, until it moves.
+    x, y = run("[dock.dockWindows[0].dragAt.x, dock.dockWindows[0].dragAt.y]"); y += layers()["dockside"][1]
+    pointer.button(0); point(x - 2, y); point(x, y); until(dragging, False)
+btop.kill(); keep("foot", "btop", "nvim"); until(drawn, 3); away(); sleep(.4)
+drag(place(0), place(2), drop=False); until(dragging); btop = window("btop", 2); until(front, ["foot", "nvim"])
+let_go(); until(pins, ["btop", "nvim", "foot"]); until(lambda: saved()["pins"], pins()); until(drawn, 2)
+# One closes, and its return leaves no room for the one that is dragged: all have their place after.
+away(); sleep(.4); drag(place(1), place(0), drop=False); until(dragging); btop.kill()
+until(front, pins()); let_go(); until(drawn, 3); assert fits() and len(pins()) == 3
+keep("not.installed", "foot", "btop"); away(); sleep(.4)
 # The menu takes it off too, and the last one leaves nothing behind.
-btop.kill(); until(front, ["foot", "btop"]); until(drawn, 2)
+until(front, ["foot", "btop"]); until(drawn, 2)
 for name in ("foot", "btop"):
     away(); open_menu(place(0)); click(text("Keep in dock")); until(lambda: name in pins(), False)
 until(lambda: saved()["pins"], ["not.installed"]); assert not shows("PinnedRow")
