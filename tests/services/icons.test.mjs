@@ -26,10 +26,11 @@ test("icons come from the theme's set, are asked for once, and are drawn again w
   await s.until(`/x-executable/.test(icons.forNames(["nothing"]))`)
   // A file goes as it is, with what an address needs encoded.
   assert.equal(await s.run(`icons.source("/a b#.png")`), "file:///a%20b%23.png?v=0")
-  // Omarchy draws the set again in place, and says so in this file.
+  // Omarchy draws the set again in place, and says so in this file. It writes
+  // that in place too, which can count as one change or two.
   s.put(".local/state/omarchy/current/icons/own.svg", svg("green"))
   s.put(".local/state/omarchy/current/icons.revision", "2")
-  await s.until(`icons.source("own")`, at(".local/state/omarchy/current/icons/own.svg") + "?v=1")
+  await s.until(`icons.source("own").replace(/[1-9]\\d*$/, "new")`, at(".local/state/omarchy/current/icons/own.svg") + "?v=new")
 })
 
 test("a set for the dock alone is drawn, kept when that fails, and left again", { skip: missing }, async t => {
