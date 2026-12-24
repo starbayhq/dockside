@@ -1,5 +1,5 @@
 # Menus by pointer and by keys.
-OPTIONS = dict(settings=dict(menuButton="menu"))
+OPTIONS = dict(size=(1280, 720), settings=dict(menuButton="menu"))
 records("omarchy-menu")
 apps_and_folder()
 
@@ -18,6 +18,12 @@ open_menu(app("htop")); key("Escape"); until(menu, False)
 open_menu(spot("AppsButton")); text("Dockside settings"); sleep(.3); picture("dock")
 key("Escape"); until(menu, False)
 click(spot("AppsButton")); until(asked, ["omarchy-menu toggle root"])
+
+# The longest one, a folder's, fits on a small laptop's screen.
+open_menu(spot("FolderIcon")); sleep(.3); picture("folder")
+x, y, w, h = rect("", text="Remove from dock"); mx, my, mw, mh = rect("ContextMenu")
+assert y + h < my + mh, "the menu is cut"
+key("Escape"); until(menu, False)
 
 # An app that isn't installed can't be kept or started, only used.
 open_menu(app("htop")); text("Close")

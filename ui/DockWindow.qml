@@ -128,7 +128,7 @@ PanelWindow {
     ? Math.round(320 * Style.fontScale) : Math.max(48, Math.round(requestedSize * 1.6))))
   readonly property int popupRoom: Math.max(0, Math.min(screenDepth - dockExtent, vertical
     ? Math.max(Math.round(720 * Style.fontScale), Math.round(screenDepth * 0.72))
-    : Math.max(Style.spacing.popupRowHeight * 16, previewHeight + Style.spacing.md * 2 + gap,
+    : Math.max(Style.spacing.popupRowHeight * 20, previewHeight + Style.spacing.md * 2 + gap,
                Math.round(screenDepth * 0.62))))
 
   readonly property alias pixels: pixels

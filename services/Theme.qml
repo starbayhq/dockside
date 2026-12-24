@@ -51,11 +51,13 @@ Item {
   // Behind the current workspace: a step off the dock, as a selected row is off
   // its menu.
   readonly property color currentFill: Util.alpha(theme.ink.text, 0.12)
-  // Text 4.5:1 and marks 3:1, as WCAG asks. The accent is also on currentFill.
+  // Each of them colors a number somewhere, so all have the 4.5:1 that WCAG asks
+  // of text. The accent and the warning are also on currentFill.
   readonly property QtObject ink: QtObject {
+    readonly property var current: Colors.over(theme.currentFill, theme.backdrop)
     readonly property color text: theme.readable(Commons.Color.bar.text, theme.backdrop, 4.5)
-    readonly property color accent: theme.readable(Commons.Color.accent, Colors.over(theme.currentFill, theme.backdrop), 3)
-    readonly property color warning: theme.readable(Commons.Color.warning, theme.backdrop, 3)
+    readonly property color accent: theme.readable(Commons.Color.accent, current, 4.5)
+    readonly property color warning: theme.readable(Commons.Color.warning, current, 4.5)
   }
 
   // ---- the wallpaper ----------------------------------------------------------
