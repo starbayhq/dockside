@@ -27,7 +27,13 @@ A few rules keep it light.
 
 ## Run your changes
 
-Commit them, then update the copy that Omarchy made.
+Install the dock from your checkout. If you have it from GitHub, remove that one first with `omarchy plugin remove starbay.dockside`. Your settings stay.
+
+```sh
+omarchy plugin add "$PWD" --enable
+```
+
+Omarchy makes its own copy of what is committed there. After your next commit, update that copy.
 
 ```sh
 omarchy plugin update starbay.dockside

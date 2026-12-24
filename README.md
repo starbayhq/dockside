@@ -33,14 +33,13 @@ theme. Your settings are in one file on your computer.
 
 ## Try it
 
-You need Omarchy 4. Dockside isn’t published yet, so install it from a
-checkout of this repository.
+You need Omarchy 4.
 
 ```sh
-omarchy plugin add "$PWD" --enable
+omarchy plugin add https://github.com/starbayhq/dockside.git --enable
 ```
 
-1. Run that in the checkout. The dock appears at the bottom of the screen.
+1. Run that in a terminal. The dock appears at the bottom of the screen.
 2. In the welcome dialog, choose what happens to [Omarchy’s own dock](docs/setup.md#omarchys-own-dock).
 3. Right-click an app you use a lot and choose **Keep in dock**.
 4. Right-click an empty part of the dock and choose **Dockside settings** to change the rest.

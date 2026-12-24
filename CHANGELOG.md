@@ -4,7 +4,7 @@ What changed in Dockside, newest first.
 
 ## 0.1.0
 
-Not published yet. This is the first version.
+24 December 2026. The first version.
 
 - Your open apps, grouped by workspace. The workspace you are on is open and the others fold.
 - Live previews of the other workspaces.

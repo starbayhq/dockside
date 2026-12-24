@@ -4,17 +4,15 @@ How to install Dockside, choose what happens to Omarchy’s own dock, give the l
 
 ## Install
 
-You need Omarchy 4. Dockside isn’t published yet, so install it from a checkout of this repository. Run this in the checkout.
+You need Omarchy 4. Run this in a terminal.
 
 ```sh
-omarchy plugin add "$PWD" --enable
+omarchy plugin add https://github.com/starbayhq/dockside.git --enable
 ```
 
-Omarchy makes its own copy of what is committed there, so changes you haven’t committed are left out. There is nothing to build, and no other program to install.
+There is nothing to build, and no other program to install.
 
 ## Update
-
-Keep the checkout in place. Pull or commit the changes there, then run
 
 ```sh
 omarchy plugin update starbay.dockside
