@@ -66,7 +66,7 @@ Your settings stay on disk. [What to delete](docs/setup.md#remove)
 | Point at a folded workspace | It opens out, and you see its windows live. Click one to go to it. |
 | Drag an app onto another workspace | Its windows move there. |
 | Drag a workspace’s number | Its windows and layout move with it, and the other workspaces make room. |
-| Right-click an app and choose **Keep in dock** | It stays at the front of the dock on every workspace. A click goes to it, or starts it. |
+| Right-click an app and choose **Keep in dock** | When it isn’t open, it waits at the front of the dock on every workspace. A click starts it. |
 | Right-click an app and choose **Minimize** | Its window becomes a small picture at the end of the dock. Click it to bring the window back. |
 | Drag a folder onto the dock | It gets a place there, as an icon or a stack of its newest files. |
 | Drop files on that folder | They are copied into it. |

@@ -81,6 +81,6 @@ Item {
     dockWindow: icon.dockWindow
     onPicked: icon.dockWindow.toggleFolder(icon)
     onMenu: icon.dockWindow.menus.openFolder(icon)
-    onDragged: function(at) { icon.dockWindow.startDrag(at, "", -1, icon.index, -1) }
+    onDragged: function(at) { icon.dockWindow.startDrag(at, "", -1, icon.index) }
   }
 }

@@ -28,11 +28,11 @@ Each workspace with an open app shows its number and its apps. The one you are o
 
 ![The menu of an app, with its window, New window on workspace 1, Keep in dock, Minimize and Close](screenshots/menu.webp)
 
-Right-click an app and choose **Keep in dock**. It gets a place at the front, next to the apps button, and the place is the same on every workspace.
+Right-click an app and choose **Keep in dock**. While it isn’t open, it has a place at the front, next to the apps button, and the place is the same on every workspace. Once it is open, you see it on its workspace instead.
 
-- Click it to go to the app. If it is minimized it comes back, and if it is closed it starts on the workspace you are on.
-- Drag it along the row to change its place, or off the dock to remove it. **Keep in dock** in its menu removes it too.
-- A dot means the app is open.
+- Click it to start it on the workspace you are on.
+- Drag it along the row to change its place, or off the dock to remove it. **Keep in dock** in its menu removes it too, also while the app is open.
+- With more than one display, an app that is open on another one stays at the front, with a dot. A click goes to it.
 
 You can keep up to 24 apps. One you uninstall disappears from the dock, and is back when you install it again.
 

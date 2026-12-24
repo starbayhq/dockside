@@ -1,30 +1,45 @@
-# Apps kept in the dock.
+# Apps kept in the dock. One is at the front only while it isn't open: then it shows with its windows.
 OPTIONS = dict(settings=dict(pins=["btop", "not.installed", "foot"]))
 records("uwsm-app")
 apps_and_folder()
+_, *foots, htop, btop, nvim = started
 def pins(): return run("dock.pins")
+def front(): return run("dock.dockWindows[0].pins")
 def place(i): return spot("DockArt", i)
+def drawn(): return len(rects("DockArt")) - len(rects("FolderIcon"))
+def fits(): return run("dock.dockWindows[0].bodyItem.width === dock.dockWindows[0].fit.width")
 
-# One that is not installed stays in the settings and out of sight.
-assert pins() == ["btop", "foot"]
+# One that is not installed stays in the settings and out of sight, and open ones are on their workspaces.
+assert pins() == ["btop", "foot"] and front() == [] and not shows("PinnedRow")
 open_menu(app("nvim", 3)); click(text("Keep in dock")); until(pins, ["btop", "foot", "nvim"])
 until(lambda: saved()["pins"], ["btop", "not.installed", "foot", "nvim"])
-away(); sleep(.5); picture("pins")
+away(); sleep(.5); assert front() == [] and drawn() == 0 and fits(); picture("open")
 
-# A click goes to its app on any workspace, brings a minimized one back, and starts one that is closed.
-click(place(0)); until(workspace, 2); assert focused() == "btop"
-ipc("minimize"); until(lambda: "2" not in spaces())
-goto(3); click(place(0)); until(lambda: spaces().get("3"), ["btop", "nvim"])
-open_menu(app("btop", 3)); click(text("Close")); until(lambda: spaces().get("3"), ["nvim"])
-until(menu, False); assert asked() == []
-click(place(0)); until(asked)
-assert len(asked()) == 1 and asked()[0].startswith("uwsm-app ") and "btop" in asked()[0]
+# Closed, each has its place at the front, in the order of the settings. A click starts it, and once it is open it leaves the front.
+nvim.kill(); until(front, ["nvim"]); until(drawn, 1); assert not shows("AppIcon", key="nvim") and fits()
+for p in foots: p.kill()
+until(front, ["foot", "nvim"]); until(drawn, 2); away(); sleep(.5); picture("closed")
+click(place(1)); until(asked); away()
+assert len(asked()) == 1 and asked()[0].startswith("uwsm-app ") and "nvim" in asked()[0] and front() == ["foot", "nvim"]
+nvim = window("nvim", 4); until(front, ["foot"]); until(drawn, 1); assert len(rects("AppIcon", key="nvim")) == 1
 
-# Dragged along the row, and off the dock.
-drag(place(0), place(2)); until(pins, ["foot", "nvim", "btop"])
-drag(place(1), (place(1)[0], 200)); until(pins, ["foot", "btop"])
+# Minimized, it is among the minimized ones, and back at the front when it is closed there.
+goto(2); ipc("minimize"); until(lambda: shows("MinimizedTile", app="btop")); assert front() == ["foot"]
+open_menu(spot("MinimizedTile", app="btop")); click(text("Close")); until(front, ["btop", "foot"]); until(drawn, 2)
+
+# Its menu closes when the app opens meanwhile, and lists the way to take it off when it is on its workspace.
+away(); open_menu(place(1)); text("Open"); foot = window("foot", 1); until(menu, False); until(front, ["btop"])
+open_menu(app("foot")); text("Keep in dock"); key("Escape"); until(menu, False); foot.kill()
+
+# Dragged along the row, past one that is open, and off the dock.
+until(front, ["btop", "foot"]); away(); sleep(.4); drag(place(0), place(1)); until(pins, ["foot", "btop", "nvim"])
+nvim.kill(); until(front, ["foot", "btop", "nvim"]); btop = window("btop", 2); until(front, ["foot", "nvim"]); until(drawn, 2)
+away(); sleep(.4); drag(place(1), place(0)); until(pins, ["nvim", "foot", "btop"]); until(front, ["nvim", "foot"])
+away(); sleep(.4); drag(place(0), place(1)); until(pins, ["foot", "nvim", "btop"])
+away(); sleep(.4); drag(place(1), (place(1)[0], 200)); until(pins, ["foot", "btop"])
 until(lambda: saved()["pins"], ["not.installed", "foot", "btop"])
 # The menu takes it off too, and the last one leaves nothing behind.
+btop.kill(); until(front, ["foot", "btop"]); until(drawn, 2)
 for name in ("foot", "btop"):
     away(); open_menu(place(0)); click(text("Keep in dock")); until(lambda: name in pins(), False)
 until(lambda: saved()["pins"], ["not.installed"]); assert not shows("PinnedRow")

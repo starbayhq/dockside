@@ -352,6 +352,11 @@ PanelWindow {
     return row && !row.leaving ? minimizedByKey[row.key] : null
   }
 
+  // The kept apps at the front. The plan counts them itself, as this property can
+  // still be about the windows before a change.
+  function atFront() { return Workspaces.atFront(dock.pins, sections, minimized) }
+  readonly property var pins: atFront()
+
   Component.onCompleted: {
     syncMinimized()
     panelLength = lengthOf(window)
@@ -383,7 +388,7 @@ PanelWindow {
         return { key: key, count: count, visit: visit, active: s.active, digits: digitWidth(Workspaces.spaceSlot(s.id)),
           folded: c.collapse && !s.active && (count > 1 || c.collapseSingle) && visit < 0 }
       }),
-      button: c.menuButton !== "hidden", pins: dock.pins.length, folders: c.folders.length,
+      button: c.menuButton !== "hidden", pins: atFront().length, folders: c.folders.length,
       minimized: Windows.minimizedGroup(minimizedKeys.count, opened.indexOf("minimized"), minimized.length)
     }
   }
@@ -593,10 +598,11 @@ PanelWindow {
   property string dragKey: ""
   property int dragWs: 0
   property int dragFolder: -1
-  property int dragPin: -1
+  property bool dragsPin: false
+  readonly property int dragPin: dragsPin ? pins.indexOf(dragKey) : -1
   // The section to drop the app on.
   readonly property Item dropSection: {
-    if (!iconDragging || dragFolder >= 0 || dragPin >= 0) return null
+    if (!iconDragging || dragFolder >= 0 || dragsPin) return null
     for (var i = 0; i < sectionRepeater.count; i++) {
       var section = sectionRepeater.itemAt(i)
       if (section && section.ws !== dragWs && inside(section, dragAt)) return section
@@ -604,10 +610,10 @@ PanelWindow {
     return null
   }
   // Let go now and it leaves the dock.
-  readonly property bool dropsOff: iconDragging && (dragFolder >= 0 || dragPin >= 0)
+  readonly property bool dropsOff: iconDragging && (dragFolder >= 0 || dragsPin)
     && (across(dragAt) - across(body)) * inward > slotSize + (leading ? dockThickness : 0)
 
-  function startDrag(at, key, ws, folder, pin) {
+  function startDrag(at, key, ws, folder) {
     menus.close()
     closeFolder()
     closePreview()
@@ -616,7 +622,7 @@ PanelWindow {
     dragWs = ws
     dragFolder = folder
     dragAt = at
-    dragPin = pin
+    dragsPin = ws < 0 && folder < 0
     iconDragging = true
   }
   function endDrag(at) {
@@ -629,13 +635,13 @@ PanelWindow {
     if (item) dock.moveWindows(item.windows, target.ws)
     else if (off && folder >= 0) dock.editFolder(folder, null)
     else if (off && pin >= 0) dock.togglePin(key)
-    else if (place >= 0 && place !== pin) dock.movePin(key, place)
+    else if (place >= 0 && place !== pin) dock.movePin(key, pins[place])
   }
   function cancelDrag() {
     iconDragging = false
     dragKey = ""
     dragFolder = -1
-    dragPin = -1
+    dragsPin = false
   }
   function inside(item, at) {
     if (!item || !item.visible || lengthOf(item) <= 0) return false
@@ -730,7 +736,8 @@ PanelWindow {
       Lazy {
         id: pinLoader
         wanted: window.dock.pins.length > 0
-        visible: window.fit.pins > 0 && wanted
+        // Also while the last one shrinks away.
+        visible: wanted && (window.fit.pins > 0 || !!item && item.naturalLength > 0)
         file: Qt.resolvedUrl("PinnedRow.qml")
         values: ({ dockWindow: window })
       }

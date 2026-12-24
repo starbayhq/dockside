@@ -30,6 +30,16 @@ test("what leaves a row keeps its place until it is gone", () => {
   assert.deepEqual(Workspaces.withLeaving([], ["1", "2"]), ["1", "2"])
 })
 
+test("a kept app is at the front only while nothing else in the dock shows it", () => {
+  const sections = Workspaces.buildSections([win("zen", 1), win("foot", 2), win("foot", 3)], 1)
+  const pins = ["zen", "mail", "foot", "music", "chat"]
+  assert.deepEqual(Workspaces.atFront(pins, sections, [{ key: "music", ws: 0 }]), ["mail", "chat"])
+  assert.deepEqual(Workspaces.atFront(pins, [], []), pins)
+  // One that is open on another display is in none of these sections.
+  const here = Workspaces.buildSections([win("zen", 12, { output: "DP-3" })], 1, 0, { block: 0, monitor: "eDP-1" })
+  assert.deepEqual(Workspaces.atFront(["zen"], here, []), ["zen"])
+})
+
 test("sections: each monitor shows its own Omarchy block of ten", () => {
   const blocks = Workspaces.parseMonitorBlocks("0\t\teDP-1\n1\teDP-1\tApple Panel 45c\n2\tDP-3\tDell U2720Q\nbroken\n")
   assert.deepEqual(blocks, { "eDP-1": 1, "DP-3": 2 })

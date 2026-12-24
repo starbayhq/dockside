@@ -9,10 +9,13 @@ def numbers(): return run("dock.dockWindows[0].sections.map(s => s.id)")
 drag(app("nvim", 3), spot("Section", ws=1), drop=False); until(dragging)
 started[-1].kill(); until(lambda: "3" not in spaces()); until(dragging, False); pointer.button(0)
 window("foot", 4); goto(1); until(numbers, [1, 2, 4]); until(lambda: inside("Section"), 3)
-# Also one that is kept in the dock, and taken off it meanwhile.
-run("dock.togglePin('btop')"); until(lambda: shows("PinnedRow")); sleep(.3)
+# Also one that is kept in the dock, and is taken off it or opens meanwhile.
+run("dock.togglePin('nvim')"); until(lambda: shows("PinnedRow")); sleep(.3)
 drag(spot("DockArt"), (480, 200), drop=False); until(dragging)
-run("dock.togglePin('btop')"); until(dragging, False); pointer.button(0); away()
+late = window("nvim", 4); until(dragging, False); pointer.button(0); away(); assert run("dock.pins") == ["nvim"]
+late.kill(); goto(1); until(lambda: shows("PinnedRow")); sleep(.5)
+drag(spot("DockArt"), (480, 200), drop=False); until(dragging)
+run("dock.togglePin('nvim')"); until(dragging, False); pointer.button(0); away()
 assert run("dock.config.pins") == []; sleep(.8)
 
 # The file under the press becomes another one: it is not opened.

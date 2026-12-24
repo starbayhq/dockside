@@ -136,6 +136,15 @@ function buildSections(windows, activeWs, base, place, previous) {
   return previous ? reuse(previous, out) : out
 }
 
+// The kept apps that have their place at the front. One that is open here shows
+// only with its windows, on its workspaces or among the minimized ones.
+function atFront(pins, sections, minimized) {
+  return pins.filter(function(key) {
+    function its(item) { return item.key === key }
+    return !minimized.some(its) && !sections.some(function(s) { return s.items.some(its) })
+  })
+}
+
 // What a row shows while some of it still shrinks away: the keys it had that are
 // gone now, each right after the nearest one before it that stays.
 function withLeaving(before, next) {

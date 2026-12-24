@@ -140,9 +140,9 @@ Item {
     if (!root.pinned(key) && root.pins.length >= Config.PINS_MAX) { root.notify(root.t("pins.full", Config.PINS_MAX)); return }
     settings.change({ pins: root.pinned(key) ? Config.movePin(config.pins, key, -1) : config.pins.concat([key]) })
   }
-  // To the place of the one that shows at `to`.
-  function movePin(key, to) {
-    settings.change({ pins: Config.movePin(config.pins, key, config.pins.indexOf(root.pins[to])) })
+  // To the place of another one.
+  function movePin(key, other) {
+    settings.change({ pins: Config.movePin(config.pins, key, config.pins.indexOf(other)) })
   }
   // Goes to the app, brings it back, or starts it.
   function openPin(key, ws) {

@@ -58,7 +58,7 @@ Item {
   onSectionsChanged: check()
   onMinimizedChanged: check()
   onWindowsChanged: checkWindows()
-  readonly property var pins: dock.pins
+  readonly property var pins: dockWindow.pins
   onPinsChanged: check()
 
   function check() {
@@ -123,7 +123,8 @@ Item {
     return { text: d.t("menu.keep"), icon: "pin", checked: d.pinned(key), run: function() { d.togglePin(key) } }
   }
 
-  // Kept in the dock, it stands for the app on every workspace.
+  // At the front of the dock, it stands for all its windows, which are on other
+  // displays.
   function openPin(anchor, key) {
     var d = menus.dock
     function live() { return d.windows.filter(function(w) { return w.key === key }) }

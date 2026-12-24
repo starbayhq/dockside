@@ -137,6 +137,6 @@ Item {
     dockWindow: icon.dockWindow
     onPicked: if (icon.item) icon.dock.activate(icon.item)
     onMenu: if (icon.item) icon.dockWindow.menus.openApp(icon, icon.item, icon.ws)
-    onDragged: function(at) { icon.dockWindow.startDrag(at, icon.key, icon.ws, -1, -1) }
+    onDragged: function(at) { icon.dockWindow.startDrag(at, icon.key, icon.ws, -1) }
   }
 }

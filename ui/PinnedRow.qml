@@ -1,9 +1,10 @@
 import QtQuick
 
-// The apps kept in the dock, the same ones on every workspace. Loaded with the
-// first of them. A click goes to the app, or starts it; a right click opens its
-// menu; dragged along the row an app changes its place, and off the dock it
-// leaves.
+// The apps kept in the dock, the same ones on every workspace. One that is open
+// here shows with its windows instead, and is back in its place once it closes.
+// Loaded with the first of them. A click starts the app, or goes to it on another
+// display; a right click opens its menu; dragged along the row an app changes its
+// place, and off the dock it leaves.
 DockRow {
   id: row
 
@@ -12,9 +13,9 @@ DockRow {
   vertical: dockWindow.vertical
 
   KeyedModel { id: keys }
-  readonly property var pins: dock.pins
-  onPinsChanged: keys.sync(pins)
-  Component.onCompleted: keys.sync(pins)
+  readonly property var kept: dock.pins
+  onKeptChanged: keys.sync(kept)
+  Component.onCompleted: keys.sync(kept)
 
   // Where the dragged one goes, among those that show.
   readonly property int from: dockWindow.dragPin
@@ -36,17 +37,27 @@ DockRow {
       id: icon
 
       required property string key
-      required property int index
-      readonly property var windows: row.dock.windows.filter(function(w) { return w.key === icon.key })
-      readonly property bool running: windows.length > 0 || row.dock.minimizedWindows.some(function(w) { return w.key === icon.key })
-      readonly property bool hovered: mouse.containsMouse && !row.dockWindow.dragging
+      // Among those that show, or -1.
+      readonly property int place: row.dockWindow.pins.indexOf(key)
+      readonly property bool shown: place >= 0 && place < row.dockWindow.fit.pins
+      readonly property bool hovered: mouse.containsMouse && shown && !row.dockWindow.dragging
       onHoveredChanged: row.dockWindow.hoverIcon(hovered ? icon : null, row.dock.nameFor(key))
 
-      visible: index < row.dockWindow.fit.pins
-      width: row.dockWindow.cellWidth
-      height: row.dockWindow.cellHeight
+      // 0 gone, 1 in place, at the pace of an icon in ui/Section.qml: as an app
+      // opens, one trades places with the other and the dock keeps its size.
+      property real grow: shown ? 1 : 0
+      Behavior on grow {
+        enabled: row.dockWindow.animateSections
+        NumberAnimation { duration: row.dock.duration(220); easing.type: Easing.OutCubic }
+      }
+      visible: grow > 0
+      enabled: shown
+      opacity: grow
+      scale: 0.6 + 0.4 * grow
+      width: row.vertical ? row.dockWindow.cellWidth : row.dockWindow.cellSize * grow
+      height: row.vertical ? row.dockWindow.cellSize * grow : row.dockWindow.cellHeight
 
-      property real moved: row.shift(index) * row.dockWindow.cellSize
+      property real moved: shown ? row.shift(place) * row.dockWindow.cellSize : 0
       Behavior on moved {
         // Dropped, it is where it belongs already.
         enabled: row.from >= 0
@@ -60,7 +71,7 @@ DockRow {
       DockArt {
         dockWindow: row.dockWindow
         hovered: icon.hovered
-        opacity: row.from === icon.index ? 0.25 : 1
+        opacity: row.from >= 0 && row.from === icon.place ? 0.25 : 1
         SmoothIcon {
           anchors.fill: parent
           pixels: row.dockWindow.pixels
@@ -68,12 +79,12 @@ DockRow {
         }
       }
 
-      // It is open.
+      // It is open on another display.
       Rectangle {
         readonly property int dot: row.dockWindow.spacing.dot
         readonly property real cross: row.dockWindow.leading ? row.dockWindow.indicatorMargin
           : row.dockWindow.slotSize - row.dockWindow.indicatorMargin - dot
-        visible: icon.running
+        visible: icon.shown && row.dock.windows.some(function(w) { return w.key === icon.key })
         x: row.vertical ? cross : Math.round((parent.width - dot) / 2)
         y: row.vertical ? Math.round((parent.height - dot) / 2) : cross
         width: dot
@@ -87,7 +98,7 @@ DockRow {
         dockWindow: row.dockWindow
         onPicked: row.dock.openPin(icon.key, row.dockWindow.monitorWs)
         onMenu: row.dockWindow.menus.openPin(icon, icon.key)
-        onDragged: function(at) { row.dockWindow.startDrag(at, icon.key, -1, -1, icon.index) }
+        onDragged: function(at) { row.dockWindow.startDrag(at, icon.key, -1, -1) }
       }
     }
   }

@@ -14,6 +14,10 @@ put(".local/state/omarchy/monitors/workspaces", f"0\t{first[0]}\tone\n1\tSECOND\
 dispatch('hl.dsp.focus({ monitor = "SECOND" })'); window("btop", 11)
 apps = 'dock.dockWindows.map(w => [w.screen.name, [].concat(...w.sections.map(s => s.items.map(i => i.key)))]).sort()'
 until(lambda: dict(run(apps)), {first[0]: ["foot"], "SECOND": ["btop"]})
+# A kept app that is open on one is at the front of the other, and leads there.
+run("dock.togglePin('btop')"); front = "dock.dockWindows.map(w => [w.screen.name, w.pins])"
+until(lambda: dict(run(front)), {first[0]: ["btop"], "SECOND": []}); goto(1); until(focused, "One"); sleep(.4)
+picture("kept on two"); run("dock.openPin('btop', 1)"); until(focused, "btop"); run("dock.togglePin('btop')")
 # Unplugged.
 second(["remove", "SECOND"]); until(docks, first)
 sleep(.5); goto(1)
