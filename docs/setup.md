@@ -18,7 +18,10 @@ Keep the checkout in place. Pull or commit the changes there, then run
 
 ```sh
 omarchy plugin update starbay.dockside
+omarchy restart shell
 ```
+
+Don’t skip the restart. Until then the old version keeps running, and what you open for the first time, such as the settings, may not work.
 
 ## Omarchy’s own dock
 
