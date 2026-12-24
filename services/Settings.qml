@@ -33,7 +33,9 @@ Item {
       return true
     }
     settings.save()
-    var lost = Object.keys(patch).filter(function(k) { return !settings.same(settings.saved[k], patch[k]) })
+    // What was saved before says nothing once the file is gone or broken.
+    var unknown = gone.running || settings.broken
+    var lost = Object.keys(patch).filter(function(k) { return unknown || !settings.same(settings.saved[k], patch[k]) })
     if (!lost.length) return true
     var rest = settings.merge(settings.pending)
     lost.forEach(function(k) { delete rest[k] })
