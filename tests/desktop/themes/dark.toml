@@ -1,0 +1,38 @@
+mode = "dark"
+
+accent = "#ffab73"
+# btop puts the accent on the selected row. Keep a deeper pine behind it.
+selection = "#334c40"
+# Terminals use bright ivory on this lighter green for selected text.
+selection_background = "#486356"
+muted = "#8ea399"
+
+background = "#1e282b"
+dark_background = "#172023"
+darker_background = "#11181a"
+lighter_background = "#2b383b"
+
+foreground = "#e2dac1"
+dark_foreground = "#a3b5a9"
+light_foreground = "#c3cbb9"
+bright_foreground = "#fff1d8"
+
+# The rose of the exhaust fades to apricot at the launch pad.
+hyprland_active_border = "rgba(e7a0afee) rgba(ffab73ee) 90deg"
+hyprland_inactive_border = "rgba(536961aa)"
+
+red = "#fb948e"
+yellow = "#e6bf7c"
+orange = "#f39c5d"
+green = "#a7c489"
+cyan = "#80c1b2"
+blue = "#8fb4df"
+magenta = "#d6a1c7"
+brown = "#bf967a"
+
+bright_red = "#ffb0a6"
+bright_yellow = "#ffda98"
+bright_green = "#c0df9e"
+bright_cyan = "#a1ded1"
+bright_blue = "#acd0ef"
+bright_magenta = "#f2b9d7"

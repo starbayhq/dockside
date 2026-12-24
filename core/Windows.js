@@ -1,0 +1,195 @@
+.pragma library
+.import "Workspaces.js" as Workspaces
+
+// Windows as the dock sees them: the next one to focus, minimized ones, the
+// ones that ask for attention and the rows of their menus.
+
+// Omarchy parks minimized windows on this special workspace and tags them with
+// `omarchy-minimized-from-<id>` so they can return where they came from.
+var MINIMIZED_WORKSPACE = "special:minimized"
+var MINIMIZED_THUMBS = 8
+var MINIMIZED_THUMB_SIZE = 128
+
+// Hyprland's lastIpcObject supplies Qt sequences, including tags and size.
+// Copy them before retaining them across a refresh of the IPC object.
+function ipcList(value) {
+  return Array.isArray(value) || value instanceof Array ? Array.from(value) : []
+}
+
+// One or two windows stay separate even under pressure. A visited stack
+// stays open until the pointer leaves the dock or another row needs room.
+// A card on its way out still takes a place, but no longer keeps the stack.
+function minimizedGroup(count, visit, staying) {
+  var foldable = (staying === undefined ? count : staying) >= 3
+  return { key: "minimized", extra: true, count: count, visit: visit,
+           foldable: foldable, folded: foldable && visit < 0 }
+}
+
+function minimizedOrigin(tags) {
+  if (!Array.isArray(tags)) return 0
+  for (var i = 0; i < tags.length; i++) {
+    var m = /^omarchy-minimized-from-([1-9][0-9]{0,9})\*?$/.exec(String(tags[i] || ""))
+    if (m && Workspaces.canVisit(Number(m[1]))) return Number(m[1])
+  }
+  return 0
+}
+
+function minimizedOriginTags(tags) {
+  if (!Array.isArray(tags)) return []
+  var out = []
+  for (var i = 0; i < tags.length; i++) {
+    var tag = String(tags[i] || "")
+    if (/^omarchy-minimized-from-[0-9]+$/.test(tag) && out.indexOf(tag) < 0) out.push(tag)
+  }
+  return out
+}
+
+// Plain-text tooltip for a minimized window: bounded and stripped of control
+// or directional characters, avoiding duplication when title matches app name.
+function minimizedTooltip(appName, title) {
+  function clean(s, max) {
+    return clip(String(s || "").replace(/[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f]/g, " "), max)
+  }
+  var app = clean(appName, 48)
+  var win = clean(title, 96)
+  if (app && win) return app.toLowerCase() === win.toLowerCase() ? app : app + " — " + win
+  return win || app
+}
+
+// Every minimized card shares a 16:10 frame, including icon-only cards.
+function minimizedCardSize(iconSize) {
+  var width = typeof iconSize === "number" && isFinite(iconSize) && iconSize > 0 ? Math.round(iconSize) : 36
+  return { width: width, height: Math.round(width * 10 / 16) }
+}
+
+// Re-verify a minimized window by its Wayland handle before acting on it.
+function liveMinimized(original, minimizedList) {
+  if (!original || !original.toplevel || !Array.isArray(minimizedList)) return null
+  for (var i = 0; i < minimizedList.length; i++) {
+    var w = minimizedList[i]
+    if (w && w.toplevel === original.toplevel) return w
+  }
+  return null
+}
+
+// A menu can outlive a window, or even its address.
+function liveWindows(original, windows, key, ws) {
+  var handles = new Set(original.map(function(w) { return w.toplevel }))
+  return windows.filter(function(w) {
+    return w.toplevel && handles.has(w.toplevel) && w.key === key && w.ws === ws
+  })
+}
+
+// The window a click on an app brings forward: the one after the focused one,
+// so repeated clicks cycle; null when there is none.
+function nextWindow(list) {
+  if (!list.length) return null
+  for (var i = 0; i < list.length; i++) if (list[i].focused) return list[(i + 1) % list.length]
+  return list[0]
+}
+
+// The marks under an icon, one per window up to three, in nextWindow's order.
+// `bar` is the focused window's mark, -1 when none has the focus.
+function windowMarks(windows) {
+  var count = Math.min(windows.length, 3)
+  return { count: count, bar: Math.min(windows.findIndex(function(w) { return w.focused }), count - 1) }
+}
+
+// An app's windows as the rows of its menu. Titles are read only now: they
+// change too often in a busy terminal to rebuild a section for. The handle
+// tells the window even if another one takes its address.
+function windowChoices(windows) {
+  return windows.map(function(w) {
+    return { toplevel: w.toplevel, title: clip(w.toplevel && w.toplevel.title, 128), focused: w.focused }
+  })
+}
+
+// Intersect the selected edge strip with windows in logical layout coordinates.
+function coversEdge(windows, area, edge, depth) {
+  var x = area.x, y = area.y, right = x + area.width, bottom = y + area.height
+  if (edge === "left") right = Math.min(right, x + depth)
+  else if (edge === "right") x = Math.max(x, right - depth)
+  else if (edge === "top") bottom = Math.min(bottom, y + depth)
+  else y = Math.max(y, bottom - depth)
+  return windows.some(function(w) {
+    return !!w.at && !!w.size && w.at[0] + w.size[0] > x && w.at[0] < right
+      && w.at[1] + w.size[1] > y && w.at[1] < bottom
+  })
+}
+
+function scratchpadOpen(monitor) {
+  var ipc = monitor && monitor.lastIpcObject
+  var special = ipc && ipc.specialWorkspace
+  return !!special && (special.name === "special:scratchpad" || special.name === "scratchpad")
+}
+
+function clip(s, n) {
+  s = String(s || "").replace(/\s+/g, " ").trim()
+  return s.length > n ? s.slice(0, n - 1) + "…" : s
+}
+
+// Hyprland can report urgency just before the same window gains focus.
+// Keep the original deadline per address so one app cannot delay another
+// or keep its own pulse alive by repeating the event.
+function updateAttention(current, windows, now, event, data) {
+  var requests = current.requests
+  var focus = current.focus
+  // An empty workspace has an explicit focus change but no window address.
+  // Keep it distinct from a missing IPC report until Wayland catches up.
+  if (event === "activewindowv2" && data === "") focus = "none"
+  else if (event) {
+    var hex = String(data || "").trim().replace(/^0x/i, "").toLowerCase()
+    if (!/^[0-9a-f]+$/.test(hex)) return current
+    var addr = "0x" + hex
+    var requested = requests[addr] !== undefined
+    if (event === "activewindowv2") focus = addr
+    if (event === "closewindow" && addr === focus) focus = undefined
+    if (event === "urgent" ? !requested : requested) {
+      requests = Object.assign({}, requests)
+      if (event === "urgent") requests[addr] = now
+      else delete requests[addr]
+    }
+  }
+
+  // An IPC focus change can precede Wayland deactivating the old client.
+  // Remember the conflict even if urgency has not arrived yet, and forget
+  // it as soon as the model catches up.
+  if (focus && !windows.some(function(w) { return w.focused && w.address !== focus })) focus = undefined
+  if (event && requests === current.requests && focus === current.focus) return current
+  var next = { requests: {}, urgent: {}, nextAt: 0 }
+  if (focus) next.focus = focus
+  for (var address in requests) {
+    var w = windows.find(function(win) { return win.address === address })
+    var showAt = requests[address] + 150
+    // Wait out a missing handle or disputed focus only during the grace period.
+    var disputed = focus && focus !== address && now < showAt
+    if (w ? w.focused && !disputed : now >= showAt) continue
+    var stopAt = showAt + 4800 // Four 1200 ms pulse cycles.
+    next.requests[address] = requests[address]
+    if (now >= showAt) next.urgent[address] = now < stopAt ? "pulse" : "steady"
+    var deadline = now < showAt ? showAt : stopAt
+    if (deadline > now && (!next.nextAt || deadline < next.nextAt)) next.nextAt = deadline
+  }
+  return next
+}
+
+function windowUrgency(windows, urgent) {
+  var result = ""
+  for (var i = 0; i < windows.length; i++) {
+    var state = urgent[windows[i].address]
+    if (state === "pulse") return state
+    if (state) result = state
+  }
+  return result
+}
+
+// Whether any window in a list of section/shelf items is marked urgent.
+function itemsUrgent(items, urgent) {
+  if (!items || !items.length || !urgent) return false
+  for (var i = 0; i < items.length; i++) {
+    var ws = items[i].windows
+    if (!ws) continue
+    for (var j = 0; j < ws.length; j++) if (urgent[ws[j].address]) return true
+  }
+  return false
+}

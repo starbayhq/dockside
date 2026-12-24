@@ -1,0 +1,62 @@
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import "Dock" as Dock
+
+// Runs the dock the way Omarchy's shell does, and lets a story look inside.
+ShellRoot {
+  id: root
+
+  // What the shell tells its plugins. A story can set these.
+  property var bar: null
+  property bool sessionLocked: false
+  Dock.Dockside {
+    id: dock
+    shell: root
+    manifest: ({ version: "1.2.3" })
+  }
+
+  // Every window of the dock that is up: the docks, what pops up from them and
+  // the settings.
+  function windows() {
+    var all = []
+    function add(w) { if (w && w.contentItem && w.visible !== false && all.indexOf(w) < 0) all.push(w) }
+    function lazy(list) { for (var i = 0; i < list.length; i++) if (list[i] && list[i].item) add(list[i].item) }
+    dock.dockWindows.forEach(function(w) { add(w); lazy(w.contentItem.data); if (w.data) lazy(w.data) })
+    lazy(dock.data)
+    return all
+  }
+  function named(object) { return String(object).split(/_QML|\(|_/)[0].replace(/^QQuick/, "") }
+  // Where the parts of a type ("" for any) with these properties are:
+  // [window, x, y, width, height].
+  function spots(type, wanted) {
+    var found = []
+    function look(item, window) {
+      if (!item.visible || item.opacity === 0) return
+      if ((!type || named(item) === type) && Object.keys(wanted).every(function(k) { return JSON.stringify(item[k]) === JSON.stringify(wanted[k]) })) {
+        var at = item.mapToItem(window.contentItem, 0, 0), to = item.mapToItem(window.contentItem, item.width, item.height)
+        found.push([named(window), at.x, at.y, to.x - at.x, to.y - at.y])
+      }
+      for (var i = 0; i < item.children.length; i++) look(item.children[i], window)
+    }
+    root.windows().forEach(function(w) { look(w.contentItem, w) })
+    return found
+  }
+  // The type and texts of everything shown, to find the way around.
+  function tree() {
+    var out = []
+    function look(item, depth) {
+      if (!item.visible) return
+      if (item.text || item.key || /^[A-Z]/.test(named(item)) && !/^(?:Item|Rectangle|Row|Column|Repeater|Loader|Lazy|Image|MouseArea|Canvas)$/.test(named(item)))
+        out.push("  ".repeat(depth) + named(item) + (item.text ? " “" + item.text + "”" : "") + (item.key ? " [" + item.key + "]" : ""))
+      for (var i = 0; i < item.children.length; i++) look(item.children[i], depth + 1)
+    }
+    root.windows().forEach(function(w) { out.push(named(w)); look(w.contentItem, 1) })
+    return out
+  }
+
+  IpcHandler {
+    target: "test"
+    function run(code: string): string { return JSON.stringify(eval(code)) ?? "null" }
+  }
+}

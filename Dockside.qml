@@ -1,0 +1,271 @@
+import QtQuick
+import Quickshell
+import Quickshell.Hyprland
+import Quickshell.Io
+import qs.Commons
+import "core/Agents.js" as AgentRules
+import "core/Config.js" as Config
+import "core/Folders.js" as Folders
+import "core/Previews.js" as Previews
+import "core/Windows.js" as WindowRules
+import "core/Workspaces.js" as Workspaces
+import "services"
+import "ui"
+
+// Entry point. What the dock knows and does lives in services/, what it shows
+// in ui/, one DockWindow for each display. This file ties them together: the
+// UI asks `dock` for everything.
+Item {
+  id: root
+
+  // Set by the shell.
+  property var shell: null
+  property string omarchyPath: ""
+  property var manifest: null
+  readonly property string version: manifest && manifest.version ? manifest.version : ""
+
+  // ---- settings -------------------------------------------------------------
+
+  readonly property alias settings: settings
+  readonly property var config: Config.normalizeConfig(settings.value)
+  Settings {
+    id: settings
+    onFailed: root.notify(root.t("settings.saveFailed"))
+  }
+
+  function setOption(name, value) {
+    // The bar may have moved since a menu was opened.
+    if (name === "position" && !root.positions.includes(value)) return
+    var patch = {}
+    patch[name] = value
+    // A border can still be saved from before the background went.
+    if (name === "background" && (value === "none" || root.config.background === "none")) patch.border = false
+    settings.change(patch)
+  }
+
+  readonly property var bar: shell && shell.bar ? shell.bar : null
+  readonly property string barEdge: bar && !bar.barHidden ? String(bar.position || "top") : ""
+  readonly property var positions: Config.availablePositions(barEdge)
+  readonly property string position: Config.dockPosition(config.position, barEdge)
+  readonly property real radius: Config.dockRadius(config, Style.cornerRadius)
+  // How long an animation meant to take ms runs, by the dock's own setting.
+  function duration(ms) { return Config.motionDuration(root.config.motion, ms, Style.reduceMotion) }
+  // Bouncing, pulsing and spinning keep their tempo and only stop.
+  readonly property bool animates: displayAwake && duration(100) > 0
+
+  Strings { id: strings }
+  function t(key, a1, a2) { return strings.t(key, a1, a2) }
+  function notify(text) { Quickshell.execDetached(["omarchy-notification-send", text]) }
+
+  // ---- displays -------------------------------------------------------------
+
+  // The shell may not tell a plugin about the lock. What Hyprland last said can
+  // rule a capture out, never allow one.
+  readonly property bool sessionLocked: !!(shell && shell.sessionLocked) || Hyprland.monitors.values.some(Previews.monitorLocked)
+  // At least one real display is on.
+  readonly property bool displayAwake: {
+    var monitors = Hyprland.monitors.values
+    return Quickshell.screens.some(function(screen) {
+      if (!screen || screen.name === "FALLBACK") return false
+      var m = monitors.find(function(m) { return m && m.name === screen.name })
+      var report = m && m.lastIpcObject
+      return !monitors.length || (!!report && !report.disabled && report.dpmsStatus !== false)
+    })
+  }
+  readonly property alias outputs: outputs
+  Outputs { id: outputs; locked: root.sessionLocked }
+  // A display that wakes need not say so, and one that locks or sleeps has to
+  // close its popups.
+  Timer {
+    interval: 1000
+    repeat: true
+    running: root.sessionLocked || root.dockWindows.some(w => w && (w.outputOff || w.menuOpen || w.folderOpen))
+    onTriggered: Hyprland.refreshMonitors()
+  }
+
+  readonly property alias theme: theme
+  readonly property alias ink: theme.ink
+  Theme { id: theme; config: root.config; ready: settings.loaded }
+
+  // ---- apps and windows -----------------------------------------------------
+
+  Apps { id: apps }
+  function entry(key) { return apps.entry(key) }
+  function nameFor(key) { return apps.name(key) }
+  function launch(key) { apps.launch(key) }
+
+  readonly property alias icons: icons
+  Icons { id: icons; set: root.config.iconSet; ready: settings.loaded }
+  function iconFor(key) { return icons.forNames(apps.iconNames(key)) }
+
+  Windows {
+    id: tracker
+    keyFor: apps.keyFor
+    watchPlaces: root.config.autohide === "smart"
+    onActed: root.acted()
+  }
+  signal acted()
+  readonly property alias windows: tracker.windows
+  readonly property alias minimizedWindows: tracker.minimized
+  readonly property alias mappedWindows: tracker.mapped
+  readonly property alias places: tracker.places
+  readonly property alias activeWs: tracker.activeWs
+  readonly property alias urgent: tracker.urgent
+  function withPlace(w) { return tracker.withPlace(w) }
+  function itemsUrgent(items) { return WindowRules.itemsUrgent(items, root.urgent) }
+
+  function goTo(ws) { return tracker.goTo(ws) }
+  // Its next window, or the first one if none has the focus.
+  function activate(item) { tracker.focusWindow(WindowRules.nextWindow(item.windows)) }
+  function focusWindow(w) { tracker.focusWindow(w) }
+  function moveWindows(list, ws) { tracker.moveTo(list, ws) }
+  function closeWindows(item, ws) { tracker.close(item, ws) }
+  function minimizeWindow(w) { tracker.minimize(w) }
+  function restoreMinimized(w, ws) { tracker.restore(w, ws) }
+  function closeMinimized(w) { tracker.closeMinimized(w) }
+
+  // The apps kept in the dock. One that was uninstalled doesn't show, and is
+  // back when it is installed again.
+  readonly property var pins: config.pins.filter(function(key) { return !apps.missing(key) })
+  function pinned(key) { return config.pins.includes(key) }
+  function togglePin(key) {
+    settings.change({ pins: root.pinned(key) ? Config.movePin(config.pins, key, -1) : config.pins.concat([key]) })
+  }
+  // To the place of the one that shows at `to`.
+  function movePin(key, to) {
+    settings.change({ pins: Config.movePin(config.pins, key, config.pins.indexOf(root.pins[to])) })
+  }
+  // Goes to the app, brings it back, or starts it.
+  function openPin(key, ws) {
+    function its(w) { return w.key === key }
+    var windows = root.windows.filter(its), minimized = root.minimizedWindows.filter(its)
+    if (windows.length) root.activate({ windows: windows })
+    else if (minimized.length) tracker.restore(minimized[minimized.length - 1], ws)
+    else apps.launch(key)
+  }
+
+  // ---- workspaces -----------------------------------------------------------
+
+  readonly property alias spaces: spaces
+  Spaces {
+    id: spaces
+    settleTime: root.duration(180)
+    layoutIds: {
+      if (!root.config.layoutIcons) return []
+      var ids = {}
+      root.dockWindows.forEach(function(w) { if (w) w.sections.forEach(function(s) { ids[s.id] = true }) })
+      return Object.keys(ids)
+    }
+    onFinished: function(path) { if (!path.length) root.notify(root.t("workspace.moveFailed")) }
+  }
+  function sectionsFor(block, output, active, previous) {
+    return Workspaces.buildSections(root.windows, active, root.config.defaultSpaces ? 5 : 0,
+      { block: block, monitor: output }, previous)
+  }
+
+  // ---- coding agents --------------------------------------------------------
+
+  Lazy {
+    id: agents
+    wanted: settings.loaded && (root.config.agentStatus || root.config.agentIcons)
+    file: Qt.resolvedUrl("services/Agents.qml")
+    values: ({ dock: root })
+  }
+  function agentSummary(windows) { return agents.item ? agents.item.agentSummary(windows) : AgentRules.EMPTY_AGENT }
+  function agentState(windows) { return agents.item ? agents.item.agentState(windows) : "" }
+  function itemsAgentState(items) { return agents.item ? agents.item.itemsAgentState(items) : "" }
+  function openAgentRow(row, owner, ws) { if (agents.item) agents.item.openAgentRow(row, owner, ws) }
+  // The agent's own icon.
+  function agentLogo(agent) { return agent ? icons.forNames(["omarchy-agent-" + agent]) : "" }
+
+  // ---- folders --------------------------------------------------------------
+
+  // Everything about files is loaded with the first folder.
+  readonly property alias files: files.item
+  Lazy {
+    id: files
+    wanted: root.config.folders.length > 0
+    file: Qt.resolvedUrl("services/Files.qml")
+    values: ({ dock: root })
+  }
+
+  function addFolder(path) {
+    if (Folders.validFolderPath(path))
+      return Folders.hasFolder(path, root.config.folders, Quickshell.env("HOME"))
+        || settings.change({ folders: Folders.folderList(settings.value).concat([{ path: path }]) })
+    root.notify(root.t("settings.invalidFolder"))
+    return false
+  }
+  // patch: { sort }, { view } or { display }, or null to take it off the dock.
+  function editFolder(index, patch) {
+    var folders = Folders.editFolder(settings.value, index, patch)
+    if (folders) settings.change({ folders: folders })
+  }
+
+  // ---- launcher, menu and settings --------------------------------------------
+
+  Launcher { id: launcher; omarchyPath: root.omarchyPath }
+  function openApps() {
+    if (root.config.menuButton === "grid") launcher.toggle()
+    else launcher.openMenu()
+  }
+
+  // Omarchy's own dock and the welcome card.
+  readonly property alias omarchy: omarchy.item
+  // It is changing that dock, and stays until it is done.
+  property bool omarchyBusy: false
+  Lazy {
+    id: omarchy
+    wanted: settings.loaded && (!root.config.onboardingSeen || root.settingsOpen || root.omarchyBusy)
+    file: Qt.resolvedUrl("services/OmarchyDock.qml")
+    values: ({ dock: root })
+  }
+
+  property bool settingsOpen: false
+  property string settingsPage: "appearance"
+  onSettingsOpenChanged: if (settingsOpen) {
+    icons.listSets()
+    if (root.omarchy && !root.config.onboardingSeen) root.omarchy.dismiss()
+  }
+  Lazy {
+    wanted: root.settingsOpen
+    file: Qt.resolvedUrl("ui/settings/SettingsPanel.qml")
+    values: ({ dock: root })
+    big: true
+  }
+
+  // The keys are the user's to choose, in Hyprland's bindings.
+  GlobalShortcut {
+    appid: "dockside"
+    name: "apps"
+    description: root.t("settings.option.grid")
+    onPressed: launcher.toggle()
+  }
+
+  IpcHandler {
+    target: "dockside"
+    function apps(): void { launcher.toggle() }
+    function minimize(): void { tracker.minimizeFocused() }
+    function settings(): void { root.settingsOpen = !root.settingsOpen }
+    function settingsPage(page: string): void { root.settingsPage = page; root.settingsOpen = true }
+    // hooks/agent-hook: agent <session> <working|waiting|done|end> <pid,pid,...>
+    function agent(session: string, state: string, pids: string): void {
+      if (agents.item) agents.item.reportAgent(session, state, pids)
+    }
+  }
+
+  // ---- the docks --------------------------------------------------------------
+
+  readonly property alias dockWindows: docks.instances
+  Variants {
+    id: docks
+    model: settings.loaded && !(root.omarchy && root.omarchy.setupPending) ? Quickshell.screens : []
+    delegate: Component {
+      DockWindow {
+        required property var modelData
+        screen: modelData
+        dock: root
+      }
+    }
+  }
+}

@@ -1,0 +1,22 @@
+# A second display gets a dock of its own, and takes it along when it goes.
+window("foot", 1, "One"); start()
+def docks(): return run("dock.dockWindows.map(w => w.screen.name).sort()")
+def outputs(): return [m["name"] for m in ask("monitors")]
+first = docks(); assert len(first) == 1
+def second(what): subprocess.run(["hyprctl", "output", *what], stdout=subprocess.DEVNULL, check=True)
+
+second(["create", "headless", "SECOND"]); until(lambda: len(outputs()), 2); until(lambda: len(docks()), 2)
+other = next(m for m in ask("monitors") if m["name"] == "SECOND")
+until(lambda: run("dock.dockWindows.every(w => w.ready)")); sleep(.5)
+picture("two")
+# Each shows its own ten workspaces, as Omarchy gives them out.
+put(".local/state/omarchy/monitors/workspaces", f"0\t{first[0]}\tone\n1\tSECOND\ttwo\n")
+dispatch('hl.dsp.focus({ monitor = "SECOND" })'); window("btop", 11)
+apps = 'dock.dockWindows.map(w => [w.screen.name, [].concat(...w.sections.map(s => s.items.map(i => i.key)))]).sort()'
+until(lambda: dict(run(apps)), {first[0]: ["foot"], "SECOND": ["btop"]})
+# Unplugged.
+second(["remove", "SECOND"]); until(docks, first)
+sleep(.5); goto(1)
+click(app("foot")); until(focused, "One")
+# And back.
+second(["create", "headless", "SECOND"]); until(lambda: len(docks()), 2)

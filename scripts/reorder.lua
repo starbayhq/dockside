@@ -1,0 +1,123 @@
+-- Moves a workspace to another number: Hyprland runs this whole file at once, so
+-- nothing can change the focus or open a workspace in between.
+--
+-- ids: the workspaces from the one dragged to the one whose number it takes.
+-- Every other one moves a step toward the free number. Their windows stay where
+-- they are, and their layouts go with them. The answer is a "dockside" event.
+local ids, token = ...
+
+local state = os.getenv("XDG_STATE_HOME")
+if not state or state == "" then state = os.getenv("HOME") .. "/.local/state" end
+state = state .. "/omarchy/"
+
+local function read(path)
+  local file = io.open(path, "rb")
+  if not file then return nil end
+  local text = file:read("a")
+  file:close()
+  return text
+end
+
+-- In place of the old file at once, or not at all.
+local function write(path, text)
+  if not text then
+    os.remove(path)
+    return
+  end
+  local file = assert(io.open(path .. ".dockside", "wb"))
+  local ok = file:write(text) and file:close()
+  assert(ok and os.rename(path .. ".dockside", path), "Could not save a layout")
+end
+
+local function layoutFile(id) return state .. "workspace-layouts/" .. id .. ".lua" end
+
+local function setLayout(id, mode)
+  assert(o.workspace_mode({ workspace = tostring(id), mode = mode }) ~= false)
+end
+
+-- The number each one gets.
+local target = {}
+local undo = {}
+
+local function check()
+  local slots = o and o.workspaces and o.workspaces.slots or 10
+  assert(#ids >= 2 and #ids <= slots and hl.dsp.workspace.change_id)
+  local monitor
+  for i, id in ipairs(ids) do
+    assert(math.type(id) == "integer" and id > 0 and id <= 99 and not target[id])
+    assert((id - 1) // slots == (ids[1] - 1) // slots, "Another display's workspace")
+    target[id] = ids[i - 1] or ids[#ids]
+    local ws = hl.get_workspace(id)
+    if ws then
+      assert(not ws.special and ws.monitor)
+      monitor = monitor or ws.monitor.name
+      assert(ws.monitor.name == monitor, "Workspaces are on different displays")
+    end
+  end
+  -- Omarchy goes by the old numbers to bring back minimized windows, and
+  -- workspaces lent by a display that is unplugged.
+  for _, window in ipairs(hl.get_windows()) do
+    if window.workspace and window.workspace.name == "special:minimized" then
+      for _, tag in ipairs(window.tags or {}) do
+        local from = tag:match("^omarchy%-minimized%-from%-(%d+)%*?$")
+        assert(not target[tonumber(from)], "Workspace has minimized windows")
+      end
+    end
+  end
+  for line in (read(state .. "monitors/workspaces-merged") or ""):gmatch("[^\n]+") do
+    local id, origin = line:match("^(%d+)\t(%d+)\t")
+    assert(id and not target[tonumber(id)] and not target[tonumber(origin)], "Workspace is borrowed")
+  end
+end
+
+local function renumber(from, to)
+  local ws = hl.get_workspace(from)
+  if not ws then return end -- An empty workspace is not there for Hyprland.
+  assert(not hl.get_workspace(to))
+  hl.dispatch(hl.dsp.workspace.change_id({ workspace = tostring(from), id = to }))
+  assert(ws.id == to, "Could not renumber workspace " .. from)
+end
+
+local function move(from, to)
+  renumber(from, to)
+  table.insert(undo, function() renumber(to, from) end)
+end
+
+local function reorder()
+  check()
+
+  local default = (read(layoutFile("default")) or ""):match('default = "(%a+)"') or hl.get_config("general.layout")
+  local files, modes = {}, {}
+  for _, id in ipairs(ids) do
+    files[id] = read(layoutFile(id))
+    modes[id] = files[id] and assert(files[id]:match('mode = "(%a+)"'), "Unknown layout file") or default
+  end
+
+  local spare = 100
+  while hl.get_workspace(spare) do
+    spare = spare + 1
+    assert(spare < 1024)
+  end
+  move(ids[1], spare)
+  for i = 2, #ids do move(ids[i], ids[i - 1]) end
+  move(spare, ids[#ids])
+
+  for from, to in pairs(target) do
+    if files[from] ~= files[to] then
+      table.insert(undo, function() write(layoutFile(to), files[to]) end)
+      write(layoutFile(to), files[from] and files[from]:gsub('workspace = "%d+"', 'workspace = "' .. to .. '"'))
+    end
+    if modes[from] ~= modes[to] then
+      table.insert(undo, function() setLayout(to, modes[to]) end)
+      setLayout(to, modes[from])
+    end
+  end
+end
+
+local ok, problem = pcall(reorder)
+if not ok then
+  for i = #undo, 1, -1 do pcall(undo[i]) end
+  print("[dockside] " .. tostring(problem))
+end
+hl.dispatch(hl.dsp.event("dockside " .. token .. (ok and " ok" or " failed")))
+return hl.dsp.no_op()

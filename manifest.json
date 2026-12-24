@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "starbay.dockside",
+  "name": "Dockside",
+  "version": "0.1.0",
+  "author": "Starbay",
+  "license": "MIT",
+  "description": "A light dock that groups your open apps by workspace, with live previews, folders and the apps you keep.",
+  "kinds": [
+    "overlay"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "overlay": "Dockside.qml"
+  },
+  "tags": [
+    "dock",
+    "workspaces",
+    "hyprland"
+  ]
+}

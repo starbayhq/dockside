@@ -1,0 +1,80 @@
+# Development
+
+Dockside is a plugin for Omarchy’s shell, written in QML for [Quickshell](https://quickshell.org/). There is nothing to build.
+
+## Find your way in the code
+
+| Folder | What is in it |
+| --- | --- |
+| `Dockside.qml` | The entry point. It ties the rest together, and every other file asks it, as `dock`, for what it needs. |
+| `core/` | Rules without a screen: what a workspace shows, how the dock fits its space, what each setting may be. Plain JavaScript. |
+| `services/` | What the dock knows and does: windows, workspaces, icons, folders, agents, the settings file. |
+| `ui/` | What it shows. `Look.qml` holds the sizes and colors that menus, cards and settings share. |
+| `scripts/` | Programs for work on files and processes, each started when it is needed. `reorder.lua` runs inside Hyprland. |
+| `hooks/` | What a coding agent runs to report its state. |
+| `i18n/` | The words of the interface. |
+| `tests/` | The tests, in folders like those above. |
+
+A few rules keep it light.
+
+- Nothing asks again and again. The dock waits for Hyprland, the file system or a program to tell it something.
+- What most people don’t have open, such as the settings, a menu or a folder, is loaded when it is first needed.
+- One small program in Python or Bash for a job, and none that keeps running.
+- It uses only what Omarchy installs.
+
+## Run your changes
+
+Commit them, then update the copy that Omarchy made.
+
+```sh
+omarchy plugin update starbay.dockside
+omarchy restart shell
+journalctl --user --since "-10 s" | grep dockside
+```
+
+## Tests
+
+```sh
+node --test tests/
+```
+
+This takes under a minute. It uses Node.js and Python, and what Omarchy installs. Tests that need something you don’t have are skipped.
+
+| Folder | What it tests |
+| --- | --- |
+| `tests/core/` | The rules in `core/` |
+| `tests/scripts/` | The programs in `scripts/`, on files of their own |
+| `tests/services/` | Services in a real Quickshell without a screen |
+| `tests/desktop/` | The whole dock on a real Hyprland, with windows, a pointer and keys |
+
+The desktop tests are stories, one file each in `tests/desktop/stories/`. They run in a sandbox with an empty home folder and no network, so they never touch your own desktop. They need `bubblewrap`, `sway`, `foot`, `wtype` and `grim`, and a graphics card that isn’t from NVIDIA. To see what happened in one, keep its pictures and logs.
+
+```sh
+tests/desktop/run.sh stories/folders /tmp/folders
+```
+
+## Measurements
+
+```sh
+tests/desktop/run.sh measure
+```
+
+This shows how much processor time and memory the dock takes, in the same sandbox. Compare a change with the numbers before it.
+
+## Pictures
+
+```sh
+tests/desktop/pictures.sh
+```
+
+This makes all the pictures in `docs/screenshots/` and `preview.webp` again, from the dock itself. The scenes are in `tests/desktop/pictures/`. Never draw or edit a picture of the dock by hand. The drawings in `branding/` are copies too. Don’t edit them here.
+
+## Translations
+
+Copy `i18n/en.json` to `i18n/<code>.json`, with the code that Omarchy has in `~/.config/omarchy/language`, and translate the values. Keep `%1` and `%2`, which stand for a name or a number. The tests check that no line is missing.
+
+## Releases
+
+1. Add what changed to `CHANGELOG.md` under a new version, and put the same version in `manifest.json`. A test checks that they match.
+2. Run the tests, and make the pictures again if the dock looks different.
+3. Commit, and tag the commit with `v` and the version.

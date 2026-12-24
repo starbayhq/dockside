@@ -1,0 +1,31 @@
+# Menus by pointer and by keys.
+OPTIONS = dict(settings=dict(menuButton="menu"))
+records("omarchy-menu")
+apps_and_folder()
+
+open_menu(app("foot"))
+sleep(.3); picture("app")
+# Each window by its title, then what to do with them.
+for words in ("Shell", "Logs", "New window on workspace 1", "Keep in dock", "Minimize", "Close all (2)"): text(words)
+click(text("Minimize")); text("Minimize all (2)"); picture("minimize"); key("Escape", "Escape"); until(menu, False)
+open_menu(app("foot")); click(text("Logs")); until(focused, "Logs"); until(menu, False)
+
+# By keys: the first row is chosen from the start.
+open_menu(app("htop")); key("Return"); until(focused, "htop"); until(menu, False)
+open_menu(app("htop")); key("Escape"); until(menu, False)
+
+# The dock's own menu, from the apps button and from an empty spot.
+open_menu(spot("AppsButton")); text("Dockside settings"); sleep(.3); picture("dock")
+key("Escape"); until(menu, False)
+click(spot("AppsButton")); until(asked, ["omarchy-menu toggle root"])
+
+# An app that isn't installed can't be kept or started, only used.
+open_menu(app("htop")); text("Close")
+if not os.path.exists("/usr/share/applications/htop.desktop"): assert not shows("", text="Keep in dock")
+key("Escape"); until(menu, False)
+
+# Closing asks the window itself.
+open_menu(app("nvim", 3)); click(text("Close")); until(lambda: "3" not in spaces())
+# With the pointer elsewhere, a click only closes the menu.
+open_menu(app("foot")); click((480, 100)); until(menu, False)
+assert spaces() == {"1": ["foot", "foot", "htop"], "2": ["btop"]}
