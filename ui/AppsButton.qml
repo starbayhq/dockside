@@ -12,12 +12,14 @@ Item {
 
   Grid {
     id: dots
-    readonly property int side: Math.round(button.dockWindow.iconSize * 0.22)
+    // Whole device pixels, or the columns come out uneven on a scaled display.
+    readonly property real pixel: 1 / button.dockWindow.pixelScale
+    readonly property real side: Math.round(button.dockWindow.iconSize * 0.22 / pixel) * pixel
     anchors.centerIn: parent
     anchors.horizontalCenterOffset: button.dockWindow.iconOffsetX
     anchors.verticalCenterOffset: button.dockWindow.iconOffsetY
     columns: 3
-    spacing: Math.round(button.dockWindow.iconSize * 0.1)
+    spacing: Math.round(button.dockWindow.iconSize * 0.1 / pixel) * pixel
     scale: mouse.containsMouse ? 1.15 : 1
     Behavior on scale { NumberAnimation { duration: button.dock.duration(120); easing.type: Easing.OutCubic } }
     Repeater {
