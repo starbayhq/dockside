@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { chmodSync, existsSync, lstatSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { missing, shell } from "./shell.mjs"
 
@@ -54,6 +54,41 @@ test("settings: edits by hand are read, and what the dock doesn't know is kept",
   assert.equal(await s.run("settings.change({ y: 2 }, true)"), true)
   assert.match(readFileSync(file, "utf8"), /"__proto__": \{\s+"size": 5/)
   assert.equal(await s.run("settings.value.size === undefined"), true)
+})
+
+test("settings: edits by hand are read when the folder wasn't there at first", { skip: missing }, async t => {
+  const config = ({ home }) => mkdirSync(join(home, ".config"))
+  const settled = () => new Promise(done => setTimeout(done, 400))
+  // The dock makes it, with a single save.
+  for (const edit of [writeFileSync, (file, text) => { writeFileSync(file + ".tmp", text); renameSync(file + ".tmp", file) }]) {
+    const s = await shell(t, body)
+    assert.equal(await s.run("settings.change({ size: 1 }, true)"), true)
+    await settled()
+    edit(join(s.home, at), `{ "size": 2 }`)
+    await s.until("settings.value", { size: 2 }, 2000)
+  }
+  // Someone else makes it, at once with the file or some time before.
+  for (const before of [false, true]) {
+    const s = await shell(t, body, config)
+    await settled()
+    if (before) {
+      mkdirSync(join(s.home, ".config/dockside"))
+      await settled()
+    }
+    s.put(at, `{ "size": 2 }`)
+    await s.until("settings.value", { size: 2 }, 2000)
+    writeFileSync(join(s.home, at), `{ "size": 3 }`)
+    await s.until("settings.value", { size: 3 }, 2000)
+  }
+  // It is taken away and comes back, before or after the defaults count.
+  for (const later of [500, 1500]) {
+    const s = await shell(t, body, ({ put }) => put(at, `{ "size": 1 }`))
+    await s.until("settings.value", { size: 1 })
+    rmSync(join(s.home, ".config/dockside"), { recursive: true })
+    await new Promise(done => setTimeout(done, later))
+    s.put(at, `{ "size": 2 }`)
+    await s.until("settings.value", { size: 2 }, 2000)
+  }
 })
 
 test("settings: a file that changes again while it is being read is read again", { skip: missing }, async t => {

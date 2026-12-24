@@ -7,7 +7,8 @@ import Quickshell.Io
 Item {
   id: settings
 
-  readonly property string path: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/dockside/config.json"
+  readonly property string configDir: Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config"
+  readonly property string path: configDir + "/dockside/config.json"
   // What the file says, with the changes still on their way to it.
   property var value: ({})
   // Read once, or known not to be there.
@@ -69,6 +70,8 @@ Item {
       settings.failed()
       return
     }
+    // This may have made the folder, which has no watch on it until a reload.
+    if (!settings.exists) again.restart()
     settings.take(next, true)
   }
 
@@ -153,5 +156,11 @@ Item {
       else settings.refuse("it can't be read")
     }
     onSaveFailed: settings.saveFailed = true
+  }
+  // Without the file its folder may be missing too, and a folder that isn't
+  // there can't be watched. So notice when it is made, from the one above.
+  DirectoryWatch {
+    path: gone.running || settings.loaded && !settings.exists && !settings.broken ? settings.configDir : ""
+    onChanged: { file.reload(); again.restart() }
   }
 }
