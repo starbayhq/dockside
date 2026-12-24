@@ -47,10 +47,65 @@ test("settings: edits by hand are read, and what the dock doesn't know is kept",
   await s.until("settings.value", {})
   writeFileSync(file, `{ "size": 4 }`)
   await s.until("settings.value", { size: 4 })
-  // A key that could reach into every object is only a key.
+  // A key that could reach into every object is only a key, and stays in the file.
   writeFileSync(file, `{ "__proto__": { "size": 5 }, "x": 1 }`)
   await s.until("settings.value.x", 1)
-  assert.equal(await s.run("({}).size === undefined"), true)
+  assert.deepEqual(await s.run("[({}).size === undefined, settings.value.size === undefined]"), [true, true])
+  assert.equal(await s.run("settings.change({ y: 2 }, true)"), true)
+  assert.match(readFileSync(file, "utf8"), /"__proto__": \{\s+"size": 5/)
+  assert.equal(await s.run("settings.value.size === undefined"), true)
+})
+
+test("settings: a change on its way never overwrites what was written to the file meanwhile", { skip: missing }, async t => {
+  const s = await shell(t, body + `
+  // Changes a setting and the file at once, as if someone saved it in between.
+  function both(patch, text) { settings.change(patch); other.setText(text) }
+  FileView { id: other; path: settings.path; blockWrites: true; atomicWrites: false }`,
+    ({ put }) => put(at, `{ "size": 40, "pins": ["a"] }`))
+  const file = join(s.home, at)
+  const read = () => readFileSync(file, "utf8")
+  const both = (patch, text) => s.run(`root.both(${JSON.stringify(patch)}, ${JSON.stringify(text)})`).catch(() => {})
+  await s.until("settings.value.size", 40)
+  // Another setting: both stay.
+  await both({ size: 41 }, `{ "size": 40, "pins": ["a", "b"] }`)
+  await s.until("Object.keys(settings.pending).length", 0)
+  assert.deepEqual(JSON.parse(read()), { size: 41, pins: ["a", "b"] })
+  assert.equal(await s.run("root.failures"), 0)
+  // The same one: the file's, and the dock says that its own is lost.
+  await both({ pins: ["a"] }, `{ "size": 41, "pins": ["c"] }`)
+  await s.until("[settings.value, root.failures]", [{ size: 41, pins: ["c"] }, 1])
+  assert.deepEqual(JSON.parse(read()), { size: 41, pins: ["c"] })
+  // A mistake, or half a file: left as it is.
+  await both({ size: 42 }, `{ "size": 41, "pins": ["c", "d"`)
+  await s.until("[settings.broken, settings.value.size, root.failures]", [true, 41, 2])
+  await new Promise(done => setTimeout(done, 400))
+  assert.equal(read(), `{ "size": 41, "pins": ["c", "d"`)
+  // An editor empties it first: the change waits for the rest.
+  writeFileSync(file, `{ "size": 41, "pins": ["c", "d"] }`)
+  await s.until("settings.broken", false)
+  await both({ size: 43 }, "")
+  await new Promise(done => setTimeout(done, 400))
+  assert.equal(read(), "")
+  writeFileSync(file, `{ "size": 41, "pins": ["e"] }`)
+  await s.until("[settings.value, Object.keys(settings.pending).length]", [{ size: 43, pins: ["e"] }, 0])
+  assert.deepEqual(JSON.parse(read()), { size: 43, pins: ["e"] })
+  assert.equal(await s.run("root.failures"), 2)
+})
+
+test("settings: closing saves what waits, but not over a mistake", { skip: missing }, async t => {
+  for (const broken of [false, true]) {
+    const s = await shell(t, body + `
+  Loader { id: loader; active: true; sourceComponent: Services.Settings {} }
+  FileView { id: other; path: settings.path; blockWrites: true; atomicWrites: false }
+  function close(text) { loader.item.change({ size: 50 }); if (text) other.setText(text); loader.active = false }`,
+      ({ put }) => put(at, `{ "size": 40 }`))
+    await s.until("loader.item.value.size", 40)
+    await s.run(`root.close(${broken ? '"{ oops"' : '""'})`).catch(() => {})
+    await s.until("loader.item === null", true)
+    const text = readFileSync(join(s.home, at), "utf8")
+    if (broken) assert.equal(text, "{ oops")
+    else assert.deepEqual(JSON.parse(text), { size: 50 })
+  }
 })
 
 test("settings: a file with a mistake is left alone until it is fixed", { skip: missing }, async t => {

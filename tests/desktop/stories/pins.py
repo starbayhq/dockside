@@ -28,3 +28,13 @@ until(lambda: saved()["pins"], ["not.installed", "foot", "btop"])
 for name in ("foot", "btop"):
     away(); open_menu(place(0)); click(text("Keep in dock")); until(lambda: name in pins(), False)
 until(lambda: saved()["pins"], ["not.installed"]); assert not shows("PinnedRow")
+
+# It holds so many, and says so instead of taking one more. Ones that aren't installed don't count.
+records("omarchy-notification-send")
+os.remove(HOME + "/asked")
+names = json.loads(run("JSON.stringify(Array.from(DesktopEntries.applications.values).map(a => a.id).filter(id => id !== 'nvim').slice(0, 24))"))
+save(autohide="off", onboardingSeen=True, pins=["not.installed", *names[:23]]); until(lambda: len(pins()), 23)
+run("dock.togglePin('nvim')"); until(lambda: len(pins()), 24); assert asked() == []
+until(lambda: "nvim" in saved()["pins"])
+run(f"dock.togglePin('{names[23]}')"); until(asked); assert "24" in asked()[0]
+sleep(.4); assert len(pins()) == 24 and len(saved()["pins"]) == 25 and names[23] not in saved()["pins"]

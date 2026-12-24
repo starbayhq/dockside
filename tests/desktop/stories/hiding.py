@@ -18,3 +18,12 @@ save(autohide="off", onboardingSeen=True); until(up)
 gap = clients()[0]["size"][1]; until(lambda: clients()[0]["size"][1] < 520)
 dispatch('hl.dsp.window.fullscreen({ mode = "fullscreen" })'); until(up, False)
 dispatch('hl.dsp.window.fullscreen({ mode = "fullscreen" })'); until(up)
+
+# A floating window that is moved about: Hyprland doesn't say so.
+save(autohide="smart", onboardingSeen=True); until(up, False)
+dispatch('hl.dsp.window.float({ action = "on" })')
+dispatch('hl.dsp.window.resize({ x = 320, y = 180, exact = true })'); dispatch('hl.dsp.window.move({ x = 300, y = 50 })')
+until(up); sleep(.5); dispatch('hl.dsp.window.move({ x = 300, y = 335 })'); until(up, False); picture("under a floating one")
+dispatch('hl.dsp.window.move({ x = 300, y = 50 })'); until(up)
+# Without one there is nothing to look for.
+dispatch('hl.dsp.window.float({ action = "off" })'); until(up, False); until(lambda: run("dock.windows[0].source.lastIpcObject.floating"), False)

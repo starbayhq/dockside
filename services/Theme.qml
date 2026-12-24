@@ -105,32 +105,23 @@ Item {
 
   // ---- blur -------------------------------------------------------------------
 
-  // Hyprland blurs behind the dock and its popups, above the same opacity. A
-  // dock with its own space lies on the wallpaper alone, but a wide blur picks
-  // up the window next to it and leaves a rim at the rounded corners: that dock
-  // blurs the wallpaper only (xray).
-  //
-  // Omarchy turns Hyprland's blur off with its own dock hidden and a clear
-  // bar. Its glass is loaded only when blur is off, so the user's own blur
-  // settings stay, and it leaves blur off where the session renders on the CPU.
+  // Hyprland blurs behind the dock and its popups, above the same opacity
+  // (scripts/blur.lua). A dock with its own space lies on the wallpaper alone,
+  // but a wide blur picks up the window next to it and leaves a rim at the
+  // rounded corners: that dock blurs the wallpaper only (xray).
   readonly property bool blur: config.blur && Config.hasBackground(config)
   readonly property bool xray: blur && config.autohide === "off"
-  readonly property string blurRule: blur + ":" + Colors.blurIgnoreAlpha(theme.fill.a) + ":" + xray
-  onBlurRuleChanged: blurSoon.restart()
+  readonly property string blurLook: [blur, Colors.blurIgnoreAlpha(theme.fill.a), xray].join(", ")
+  onBlurLookChanged: blurSoon.restart()
   onReadyChanged: blurSoon.restart()
   Timer { id: blurSoon; interval: 120; onTriggered: if (theme.ready) theme.applyBlur() }
   function applyBlur() {
-    Hyprland.dispatch("(function() "
-      + (theme.blur ? "pcall(function() if not (hl.get_config and hl.get_config(\"decoration.blur.enabled\")) then require(\"default.hypr.glass\")() end end) " : "")
-      + "if _G.dockside_blur ~= \"" + theme.blurRule + "\" then "
-      + "if _G.dockside_blur_rule then _G.dockside_blur_rule:set_enabled(false) end "
-      + "_G.dockside_blur_rule = hl.layer_rule({ match = { namespace = \"^dockside(-overlay)?$\" }, blur = " + theme.blur
-      + ", blur_popups = " + theme.blur + ", ignore_alpha = " + Colors.blurIgnoreAlpha(theme.fill.a) + " }) "
-      + "if _G.dockside_xray_rule then _G.dockside_xray_rule:set_enabled(" + theme.xray + ") "
-      + (theme.xray ? "else _G.dockside_xray_rule = hl.layer_rule({ match = { namespace = \"^dockside$\" }, xray = true }) " : "")
-      + "end _G.dockside_blur = \"" + theme.blurRule + "\" end "
-      + "return hl.dsp.no_op() end)()")
+    var file = decodeURIComponent(Qt.resolvedUrl("../scripts/blur.lua").toString().replace(/^file:\/\//, ""))
+    Hyprland.dispatch("assert(loadfile(" + JSON.stringify(file) + "))(" + theme.blurLook + ", " + theme.instance + ")")
   }
+  readonly property int instance: Math.floor(Math.random() * 1e9)
+  Component.onDestruction: Hyprland.dispatch("(function() if dockside_blur then dockside_blur.leave("
+    + theme.instance + ") end return hl.dsp.no_op() end)()")
   Connections {
     target: Hyprland
     // A reload drops the rules.

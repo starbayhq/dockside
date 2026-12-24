@@ -127,23 +127,20 @@ Item {
 
   // ---- copying ----------------------------------------------------------------
 
+  // In a session of its own: a copy goes on, and says if it failed, when the
+  // folder leaves the dock or the shell restarts. Here only its end counts.
   function copyInto(folder, paths) {
     var script = decodeURIComponent(Qt.resolvedUrl("../scripts/copy-into.sh").toString().replace(/^file:\/\//, ""))
-    var dest = files.expandPath(folder.path)
-    copier.createObject(files, { destination: dest }).submit(["bash", script, dest].concat(paths))
+    var dest = files.expandPath(folder.path), t = files.dock.t
+    copier.createObject(files, { destination: dest }).submit(["setsid", "--fork", "--wait", "bash", script,
+      "--say", t("drop.copyFailed"), t("drop.cleanupFailed", "%1"), dest].concat(paths))
   }
   Component {
     id: copier
     Worker {
       id: copy
       required property string destination
-      stdout: StdioCollector { id: said; waitForEnd: true }
-      onDone: function(ok) {
-        if (!ok) {
-          const leftover = String(said.text || "").trim()
-          files.dock.notify(/^\.dockside-[a-zA-Z0-9]{8}$/.test(leftover)
-            ? files.dock.t("drop.cleanupFailed", leftover) : files.dock.t("drop.copyFailed"))
-        }
+      onDone: {
         files.dirty(copy.destination.replace(/\/+$/, "") || "/")
         copy.destroy()
       }

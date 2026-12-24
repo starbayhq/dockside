@@ -10,14 +10,17 @@ Dockside is a plugin for Omarchy’s shell, written in QML for [Quickshell](http
 | `core/` | Rules without a screen: what a workspace shows, how the dock fits its space, what each setting may be. Plain JavaScript. |
 | `services/` | What the dock knows and does: windows, workspaces, icons, folders, agents, the settings file. |
 | `ui/` | What it shows. `Look.qml` holds the sizes and colors that menus, cards and settings share. |
-| `scripts/` | Programs for work on files and processes, each started when it is needed. `reorder.lua` runs inside Hyprland. |
+| `scripts/` | Programs for work on files and processes, each started when it is needed. Those in Lua run inside Hyprland. |
 | `hooks/` | What a coding agent runs to report its state. |
 | `i18n/` | The words of the interface. |
 | `tests/` | The tests, in folders like those above. |
 
 A few rules keep it light.
 
-- Nothing asks again and again. The dock waits for Hyprland, the file system or a program to tell it something.
+- The dock waits for Hyprland, the file system or a program to tell it something. It looks again by itself only where nothing would tell it, and only while that can matter:
+  - **For a coding agent**, while a dock is out and a terminal or an editor has the focus, or an agent is known: after 5 seconds, then less and less often, down to every 30 seconds while nothing changes. With herdr it is every 3 or 6 seconds, and a badge set by a hook is checked every 20 seconds.
+  - **For a floating window that is moved**, every second while one has the focus and the dock hides from windows.
+  - **For a display that sleeps or wakes**, every second while the screen is locked or off, or a menu or folder is open, and twice a second while a live preview shows.
 - What most people don’t have open, such as the settings, a menu or a folder, is loaded when it is first needed.
 - One small program in Python or Bash for a job, and none that keeps running.
 - It uses only what Omarchy installs.

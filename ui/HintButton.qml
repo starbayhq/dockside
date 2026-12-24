@@ -14,6 +14,20 @@ Rectangle {
   property bool chosen: false
   signal clicked()
 
+  // One that stands on its own can be reached with Tab. The others name a key
+  // that already does the same.
+  activeFocusOnTab: outlined
+  Keys.onPressed: function(event) {
+    if ([Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter].indexOf(event.key) < 0) return
+    event.accepted = true
+    if (!event.isAutoRepeat) button.clicked()
+  }
+  Accessible.role: Accessible.Button
+  Accessible.name: title
+  Accessible.checked: chosen
+  Accessible.onPressAction: button.clicked()
+  FocusRing {}
+
   readonly property int padding: Look.px(outlined ? 10 : 6)
   readonly property real capRoom: cap.visible ? cap.width + (title ? row.spacing : 0) : 0
   implicitWidth: Math.ceil(label.implicitWidth) + capRoom + padding * 2

@@ -12,6 +12,13 @@ Item {
   required property var dock
   readonly property var config: dock.config
   readonly property bool displayAwake: dock.displayAwake
+  // Nothing is looked for while no dock is out to show it. Once one is, that is
+  // caught up on.
+  readonly property bool seen: dock.dockShown
+  onSeenChanged: if (seen) {
+    agents.scanSoon(2000)
+    if (aliveTimer.running) agents.checkAgents()
+  }
   readonly property var mappedWindows: dock.mappedWindows
   readonly property var windows: dock.windows
   function focusWindow(w) { dock.focusWindow(w) }
@@ -158,9 +165,10 @@ Item {
 
   // T3 Code writes its database when something happens, so watch that.
   readonly property bool agentStatusActive: agents.displayAwake && agents.config.agentStatus
-  readonly property bool wantT3: agents.agentStatusActive && agents.hasT3Window
+  readonly property bool wantT3: agents.agentStatusActive && agents.hasT3Window && agents.seen
   onWantT3Changed: {
-    if (wantT3) t3Read.start()
+    if (wantT3 && agents.t3Scan) agents.readT3()
+    else if (wantT3) t3Read.start()
     else {
       t3Read.stop()
       t3Retry.stop()
@@ -248,7 +256,7 @@ Item {
     : _procIdleStep === 0 ? 5000 : _procIdleStep === 1 ? 10000 : _procIdleStep === 2 ? 20000 : 30000
 
   function runProcScan() {
-    if (!agents.procScanArgs) return
+    if (!agents.procScanArgs || !agents.seen) return
     if (procScanProc.activeRevision !== -1 || procScanProc.queued) {
       agents.scanSoon(0)
       return
@@ -279,7 +287,7 @@ Item {
     id: procScanTimer
     interval: agents.procScanInterval
     repeat: true
-    running: !!agents.procScanArgs && agents.poll
+    running: !!agents.procScanArgs && agents.poll && agents.seen
     onTriggered: if (!procScanSoon.running) agents.runProcScan()
   }
   Worker {
@@ -366,7 +374,7 @@ Item {
     id: aliveTimer
     interval: 20000
     repeat: true
-    running: agents.agentStatusActive && Object.keys(agents.reports).length > 0
+    running: agents.agentStatusActive && agents.seen && Object.keys(agents.reports).length > 0
     onTriggered: if (!aliveProc.running) agents.checkAgents()
   }
 

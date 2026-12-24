@@ -2,7 +2,8 @@
 -- the layout files in a real folder (XDG_STATE_HOME).
 local state = assert(os.getenv("XDG_STATE_HOME")) .. "/omarchy/"
 local run = assert(loadfile("scripts/reorder.lua"))
-print = function() end
+local said
+print = function(text) said = said .. text .. "\n" end
 
 local spaces, windows, layouts, event, refuse
 
@@ -54,7 +55,7 @@ local function fresh()
   save(4, "scrolling")
 end
 local function move(ids)
-  event = nil
+  event, said = nil, ""
   run(ids, "token")
   assert(event == "dockside token ok" or event == "dockside token failed", event)
   return event == "dockside token ok"
@@ -104,6 +105,48 @@ for _, answer in ipairs({ "throws", "refuses" }) do
   assert(layouts[1] ~= "scrolling" and layouts[4] ~= "dwindle")
   untouched()
 end
+
+-- A layout that can't be read is not taken for one that isn't there: nothing
+-- moves. Root can read any file, but not a folder.
+local function shell(command) return assert(io.popen(command)):read("a") end
+local function unreadable(id, make)
+  fresh()
+  save(id, "floating")
+  shell(make:gsub("FILE", '"' .. path(id) .. '"'))
+  assert(not move({ 4, 3, 2, 1 }))
+  assert(one.id == 1 and two.id == 2 and four.id == 4 and next(layouts) == nil)
+  assert(saved(4):find('"4", mode = "scrolling"'))
+end
+unreadable(1, "rm FILE; mkdir FILE")
+shell('rmdir "' .. path(1) .. '"')
+if shell("id -u") ~= "0\n" then
+  unreadable(1, "chmod 000 FILE")
+  shell('chmod 600 "' .. path(1) .. '"')
+  assert(saved(1):find("floating"))
+end
+
+-- What has the name of the new file is replaced, not written through.
+fresh()
+local other = state .. "other"
+local mine = assert(io.open(other, "w"))
+mine:write("mine")
+mine:close()
+shell('ln -s "' .. other .. '" "' .. path(1) .. '.dockside"')
+assert(move({ 4, 3, 2, 1 }))
+assert(saved(1):find("scrolling") and assert(io.open(other)):read("a") == "mine")
+assert(shell('ls "' .. state .. 'workspace-layouts"') == "1.lua\n")
+
+-- The new layout can't be saved: all goes back, and what doesn't is said.
+fresh()
+shell('mkdir -p "' .. path(1) .. '.dockside/full"')
+assert(not move({ 4, 3, 2, 1 }))
+untouched()
+assert(said:find("Could not reorder workspaces", 1, true) and not said:find("put everything back", 1, true))
+shell('rm -r "' .. path(1) .. '.dockside"')
+fresh()
+o.workspace_mode = function() refuse = 3 error("no") end
+assert(not move({ 4, 3, 2, 1 }))
+assert(said:find("Could not put everything back", 1, true))
 
 -- Nothing to do with one number, twice the same, or no number at all.
 fresh()

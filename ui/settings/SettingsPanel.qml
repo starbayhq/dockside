@@ -30,7 +30,7 @@ PanelWindow {
   ]
   readonly property int pageIndex: Math.max(0, pages.findIndex(function(p) { return p.name === panel.dock.settingsPage }))
   readonly property string page: pages[pageIndex].name
-  onPageChanged: scroller.contentY = 0
+  onPageChanged: { scroller.contentY = 0; card.forceActiveFocus() }
   function step(by) { dock.settingsPage = pages[(pageIndex + by + pages.length) % pages.length].name }
 
   // On the display in front as it opens.
@@ -62,6 +62,15 @@ PanelWindow {
     Keys.onEscapePressed: panel.close()
     Keys.onUpPressed: panel.step(-1)
     Keys.onDownPressed: panel.step(1)
+    // Tab goes through the page, which follows. When what had the keyboard is
+    // gone, such as a folder's button, it comes back here.
+    readonly property Item focused: Window.activeFocusItem
+    onFocusedChanged: Qt.callLater(card.follow)
+    function follow() {
+      if (!panel.visible) return
+      if (!focused || focused === Window.contentItem) forceActiveFocus()
+      else scroller.reveal(focused)
+    }
 
     Item {
       id: header
@@ -93,6 +102,10 @@ PanelWindow {
           readonly property bool selected: index === panel.pageIndex
           width: sidebar.width
           height: Look.px(38)
+          Accessible.role: Accessible.PageTab
+          Accessible.name: panel.t("settings.page." + modelData.name)
+          Accessible.selected: selected
+          Accessible.onPressAction: panel.dock.settingsPage = modelData.name
           radius: Style.cornerRadius
           color: selected ? Look.selectedBackground : entryMouse.containsMouse ? Util.alpha(Look.foreground, 0.04) : "transparent"
           Label {
@@ -141,6 +154,11 @@ PanelWindow {
       contentHeight: column.implicitHeight + Look.px(40)
       clip: true
       boundsBehavior: Flickable.StopAtBounds
+      function reveal(item) {
+        for (var p = item; p !== column; p = p.parent) if (!p) return
+        var room = Look.px(40), at = item.mapToItem(contentItem, 0, 0).y
+        contentY = Math.max(0, Math.min(at - room, Math.max(contentY, at + item.height + room - height)))
+      }
 
       Item {
         id: column
@@ -334,6 +352,7 @@ PanelWindow {
                   anchors.verticalCenter: parent.verticalCenter
                   outlined: true
                   title: panel.t("settings.remove")
+                  Accessible.name: title + " " + folder.modelData.name
                   onClicked: panel.dock.editFolder(folder.index, null)
                 }
               }
@@ -357,6 +376,10 @@ PanelWindow {
                 anchors.rightMargin: Look.px(10)
                 verticalAlignment: TextInput.AlignVCenter
                 clip: true
+                activeFocusOnTab: true
+                Accessible.role: Accessible.EditableText
+                Accessible.name: panel.t("settings.page.folders")
+                Accessible.description: panel.t("settings.folderPath")
                 color: Look.foreground
                 selectionColor: Util.alpha(Look.foreground, 0.2)
                 selectedTextColor: color
@@ -482,6 +505,17 @@ PanelWindow {
     readonly property real part: (live - from) / (to - from)
     width: column.width
     spacing: Look.px(4)
+    activeFocusOnTab: true
+    function step(by) {
+      live = Math.max(from, Math.min(to, Math.round(live) + by))
+      if (live !== value) panel.dock.setOption(option, live)
+    }
+    Keys.onLeftPressed: step(-1)
+    Keys.onRightPressed: step(1)
+    Accessible.role: Accessible.Slider
+    Accessible.name: label + " " + Math.round(live) + unit
+    Accessible.onDecreaseAction: step(-1)
+    Accessible.onIncreaseAction: step(1)
     Item {
       width: parent.width
       height: name.implicitHeight
@@ -509,6 +543,7 @@ PanelWindow {
         color: Look.accent
         border.width: 2
         border.color: Look.opaque
+        FocusRing { shown: slider.activeFocus }
       }
       MouseArea {
         id: drag
@@ -532,6 +567,20 @@ PanelWindow {
     property string label
     property string hint
     readonly property bool on: panel.config[option] === true
+    function flip() { panel.dock.setOption(option, !on) }
+    activeFocusOnTab: true
+    Keys.onPressed: function(event) {
+      if ([Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter].indexOf(event.key) < 0) return
+      event.accepted = true
+      if (!event.isAutoRepeat) toggle.flip()
+    }
+    Accessible.role: Accessible.CheckBox
+    Accessible.name: label
+    Accessible.description: hint
+    Accessible.checkable: true
+    Accessible.checked: on
+    Accessible.onToggleAction: flip()
+    Accessible.onPressAction: flip()
     width: column.width
     height: Math.max(track.height, words.height)
     Column {
@@ -559,7 +608,8 @@ PanelWindow {
         color: toggle.on ? Look.opaque : Util.alpha(Look.foreground, 0.6)
         Behavior on x { NumberAnimation { duration: panel.dock.duration(150); easing.type: Easing.OutCubic } }
       }
+      FocusRing { shown: toggle.activeFocus }
     }
-    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: panel.dock.setOption(toggle.option, !toggle.on) }
+    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: toggle.flip() }
   }
 }

@@ -47,3 +47,6 @@ def open_and_close(i):
     p = window(apps[i % len(apps)], 2, "Another"); sleep(0.2); p.kill(); until(lambda: len(clients()), 24)
 measure("A window opened and closed", 12, open_and_close, 0.5)
 say("Memory of its own, after that", memory(), "MiB")
+# Hidden, with a terminal in front, where a coding agent could start.
+window("foot", 7, "Shell"); point(480, 100); run("dock.setOption('autohide', 'always')"); sleep(2)
+before = cost(); sleep(12); say("Processor time a second, hidden", sum(b - a for a, b in zip(before, cost())) / 12, "ms")

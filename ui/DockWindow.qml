@@ -261,21 +261,21 @@ PanelWindow {
   // row until it has gone.
   readonly property bool animateSections: ready && shown && animateFold && dock.animates
   function syncSections() {
-    if (dock.spaces.reordering) return
-    var shown = []
-    if (animateSections) for (var i = 0; i < sectionKeys.count; i++) shown.push(sectionKeys.get(i).key)
-    sectionKeys.sync(Workspaces.withLeaving(shown, fit.ids))
+    if (!dock.spaces.reordering) sectionKeys.sync(Workspaces.withLeaving(animateSections ? sectionsInRow() : [], fit.ids))
   }
-
-  // One that has shrunk away, or all of them at once.
-  function dropLeaving(key) {
-    if (dock.spaces.reordering || key && fit.rows[key]) return
+  // Those with a place in the plan, and those still shrinking.
+  function sectionsInRow() {
     var keys = []
     for (var i = 0; i < sectionKeys.count; i++) {
-      var k = sectionKeys.get(i).key
-      if (key ? k !== key : !!fit.rows[k]) keys.push(k)
+      var key = sectionKeys.get(i).key, section = sectionRepeater.itemAt(i)
+      if (fit.rows[key] || section && section.presence > 0) keys.push(key)
     }
-    sectionKeys.sync(keys)
+    return keys
+  }
+  // Those that have shrunk away, or with `now` also those on the way.
+  function dropLeaving(now) {
+    if (dock.spaces.reordering) return
+    sectionKeys.sync(sectionsInRow().filter(function(key) { return !now || !!window.fit.rows[key] }))
   }
 
   // A whole workspace moves: keep showing the old numbers until Hyprland has
@@ -456,6 +456,8 @@ PanelWindow {
   function holdAnchor(item) {
     const start = body.start
     toCenter.stop()
+    // Where the dock stays if the item itself goes away.
+    anchorSnap = start
     anchorAt = start + stripStart(item)
     anchorItem = item
     centering = 0
@@ -468,8 +470,9 @@ PanelWindow {
     centering = 0
     toCenter.restart()
   }
-  // Where an item of the strip, or of a row in it, starts in the body.
-  function stripStart(item) { return along(strip) + along(item) + (item.parent === strip ? 0 : along(item.parent)) }
+  // Where an item of the strip, or of a row in it, starts in the body. One that
+  // is just going away has no row any more.
+  function stripStart(item) { return along(strip) + along(item) + (!item.parent || item.parent === strip ? 0 : along(item.parent)) }
   function pickAnchor(p) {
     // Nor while a tile leaves: syncMinimized holds the dock until it is gone.
     if (workspaceDrag.source || minimizedKeys.count > minimized.length) return

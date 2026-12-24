@@ -65,7 +65,7 @@ Drag a folder from Files onto the dock to add it. Dockside starts with Downloads
 | Point at a file and press <kbd>Space</kbd> | Quick Look shows it. Point at another file to see that one. <kbd>Space</kbd> or <kbd>Esc</kbd> closes it. |
 | Press <kbd>↵</kbd> | The folder opens in Files. |
 | Drag a file out | You can drop it on an app’s window or another folder. |
-| Drop files on a folder on the dock | They are copied into it. If a name is taken, the copy gets a number. |
+| Drop files on a folder on the dock | They are copied into it, also if you take the folder off the dock meanwhile. If a name is taken, the copy gets a number. |
 | Drag a folder off the dock | It leaves the dock. Your files stay where they are. |
 
 Right-click a folder to choose how it is sorted and shown.
@@ -101,5 +101,7 @@ Right-click an empty part of the dock and choose **Dockside settings**, or run `
 - **Behavior** has the edge, hiding, the apps button, animations, Omarchy’s own dock and the launcher’s key.
 - **Workspaces** has folding, previews, and whether the first five show even when they are empty.
 - **Folders** lists the folders on the dock and adds one by its path.
+
+You can do all of it with the keyboard. <kbd>↑</kbd> and <kbd>↓</kbd> change the page, and <kbd>Tab</kbd> goes through it. <kbd>Space</kbd> picks a choice or flips a switch, <kbd>←</kbd> and <kbd>→</kbd> move a slider, and <kbd>Esc</kbd> closes the settings.
 
 The pictures on this page are of Dockside in Starship Dawn, with example windows and files.

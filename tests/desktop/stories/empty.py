@@ -32,3 +32,14 @@ run("dock.setOption('defaultSpaces', true)"); until(shown, 5); sleep(.3); pictur
 run("dock.settings.change({ defaultSpaces: false, menuButton: 'hidden', pins: [], folders: [] })")
 until(lambda: run("dock.dockWindows[0].bodyItem.visible"), False)
 window("foot", 1); until(lambda: run("dock.dockWindows[0].bodyItem.visible")); until(shown, 1)
+
+# The same with animations, which let a workspace shrink away before it goes: nothing stays behind, whatever goes together.
+run("dock.settings.change({ motion: 'reduced', menuButton: 'grid', pins: ['btop'], folders: [{ path: '~/Downloads' }] })")
+until(numbers, [1]); goto(3); until(numbers, [1, 3]); sleep(.3)
+def tidy(sections): return [inside("Section"), run("dock.dockWindows[0].bodyItem.width === dock.dockWindows[0].fit.width")] == [sections, True]
+until(lambda: tidy(2)); started[-1].kill(); until(numbers, []); until(lambda: tidy(0)); assert lines() == 1
+run("dock.setOption('defaultSpaces', true)"); until(numbers, [1, 2, 3, 4, 5]); until(lambda: tidy(5))
+run("dock.setOption('defaultSpaces', false)"); until(numbers, []); until(lambda: tidy(0))
+# Turned off again on the way in, or on the way out.
+for on in (True, False, True, False): run(f"dock.setOption('defaultSpaces', {str(on).lower()})"); sleep(.04)
+until(lambda: tidy(0)); assert lines() == 1

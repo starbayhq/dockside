@@ -68,7 +68,13 @@ This leaves two folders, which you can delete.
 
 If you added a [key for the launcher](#a-key-for-the-launcher) or [hooks for an agent](agent-badges.md#other-agents-and-other-terminals), remove those too.
 
-To turn Dockside off without removing it, run `omarchy plugin disable starbay.dockside`.
+To turn Dockside off without removing it, show Omarchy’s dock again in the same way first. Then run
+
+```sh
+omarchy plugin disable starbay.dockside
+```
+
+With both docks off, nothing shows your minimized windows. They are still there. To get them back, run `omarchy plugin enable starbay.dockside`, or the same with `omarchy.dock`.
 
 ## What it uses
 

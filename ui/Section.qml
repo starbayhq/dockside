@@ -50,7 +50,8 @@ Item {
   }
   onPresenceChanged: letGo()
   onGoneChanged: letGo()
-  function letGo() { if (gone && presence === 0) Qt.callLater(dockWindow.dropLeaving, key) }
+  // Of several calls Qt keeps one, so that one is about all of them.
+  function letGo() { if (gone && presence === 0) Qt.callLater(dockWindow.dropLeaving) }
 
   readonly property int count: Math.min(plan.count, items.length)
   readonly property bool collapsed: count > 0 && plan.folded

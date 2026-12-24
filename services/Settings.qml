@@ -26,17 +26,27 @@ Item {
   // only once the change is on disk.
   function change(patch, now) {
     if (!settings.loaded || settings.broken) { settings.failed(); return false }
-    settings.pending = Object.assign({}, settings.pending, patch)
-    settings.value = Object.assign({}, settings.saved, settings.pending)
-    if (now) return settings.save()
+    settings.pending = settings.merge(settings.pending, patch)
+    settings.value = settings.merge(settings.saved, settings.pending)
+    if (now) return settings.save(true)
     if (!soon.running) soon.start()
     return true
   }
+  function waiting() { return Object.keys(settings.pending).length > 0 }
+  // Without a prototype, a key named __proto__ is a key like any other.
+  function merge(a, b) { return Object.assign(Object.create(null), a, b) }
 
-  function save() {
+  function save(now) {
     soon.stop()
-    if (!Object.keys(settings.pending).length) return true
-    var next = Object.assign({}, settings.saved, settings.pending)
+    if (!settings.waiting()) return true
+    // The file may have changed a moment ago, before anything said so.
+    file.reload()
+    file.waitForJob()
+    // Emptied or gone, maybe only until an editor has written it again.
+    if (gone.running && now) settings.keep({})
+    if (gone.running) soon.start()
+    if (gone.running || settings.broken || !settings.waiting()) return false
+    var next = settings.merge(settings.saved, settings.pending)
     var text = JSON.stringify(next, null, 2) + "\n"
     settings.pending = ({})
     settings.saveFailed = false
@@ -53,31 +63,53 @@ Item {
     return true
   }
 
+  // Of the changes that wait to be saved, only these go on.
+  function keep(rest) {
+    var lost = Object.keys(rest).length < Object.keys(settings.pending).length
+    settings.pending = rest
+    settings.value = settings.merge(settings.saved, rest)
+    if (lost) settings.failed()
+  }
+
   function take(next, exists) {
     gone.stop()
     settings.broken = false
     settings.exists = exists
+    // Whoever changed the same setting in the file meant it.
+    var rest = settings.merge(settings.pending), before = settings.saved
+    Object.keys(rest).forEach(function(k) {
+      if (JSON.stringify(next[k]) !== JSON.stringify(before[k])) delete rest[k]
+    })
     settings.saved = next
-    settings.value = Object.assign({}, next, settings.pending)
+    settings.keep(rest)
+    settings.loaded = true
+  }
+  // What it said before still counts, and nothing is saved over what it says now.
+  function refuse() {
+    gone.stop()
+    settings.broken = true
+    settings.keep({})
     settings.loaded = true
   }
 
   function read(text) {
     if (text === settings.written) return
     settings.written = text
-    // An editor may empty the file for a moment while it saves.
-    if (!text.trim()) { if (settings.loaded) gone.restart(); else settings.take({}, true); return }
+    if (!text.trim()) { settings.missing(true); return }
     try {
       var next = JSON.parse(text)
       if (!next || typeof next !== "object" || Array.isArray(next)) throw new Error("it must be a {…} object")
-      settings.take(next, true)
     } catch (e) {
-      // What it said before still counts.
-      gone.stop()
-      settings.broken = true
-      settings.loaded = true
+      settings.refuse()
       console.warn("[dockside] ignoring " + settings.path + " until it is fixed: " + e.message)
+      return
     }
+    settings.take(next, true)
+  }
+  // An editor may empty or replace the file for a moment while it saves.
+  function missing(exists) {
+    if (settings.loaded && settings.exists) gone.restart()
+    else settings.take({}, exists)
   }
 
   Component.onDestruction: settings.save()
@@ -97,9 +129,8 @@ Item {
     onLoaded: settings.read(text())
     onLoadFailed: function(error) {
       settings.written = null
-      if (error !== FileViewError.FileNotFound) { settings.broken = true; settings.loaded = true }
-      else if (settings.loaded) gone.restart()
-      else settings.take({}, false)
+      if (error === FileViewError.FileNotFound) settings.missing(false)
+      else settings.refuse()
     }
     onSaveFailed: settings.saveFailed = true
   }

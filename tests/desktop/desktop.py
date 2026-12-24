@@ -205,6 +205,12 @@ def shows(type, **props): return len(rects(type, **props)) > 0
 def menu(): return run("dock.dockWindows.some(w => w.menuOpen)")
 
 
+def inside(type):
+    """How many of a type the dock has, also those that don't show."""
+    return run("(() => { let n = 0; const look = i => { if (named(i) === '%s') n++; Array.from(i.children).forEach(look) };"
+               " look(dock.dockWindows[0].contentItem); return n })()" % type)
+
+
 def apps_and_folder():
     """What most stories start from: three workspaces with apps, and a folder."""
     for n in ("a.txt", "b.txt", "report.pdf", "song.mp3", "Sub/inner.txt"): put("Downloads/" + n, n + "\n")

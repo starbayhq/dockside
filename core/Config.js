@@ -42,14 +42,14 @@ function dockPosition(preferred, barEdge) {
   return { top: "bottom", bottom: "top", left: "right", right: "left" }[preferred]
 }
 
-// The apps kept in the dock, by desktop id. More than this many are no longer a
-// short row.
+// The apps kept in the dock, by desktop id. No more than this many show: it is
+// a short row. Ones that aren't installed don't count, so all stay in the list.
 var PINS_MAX = 24
 function pins(value) {
   if (!Array.isArray(value)) return []
   return value.filter(function(id, i) {
     return typeof id === "string" && /^[^\/\x00-\x1f\x7f]{1,255}$/.test(id) && value.indexOf(id) === i
-  }).slice(0, PINS_MAX)
+  })
 }
 
 // The list with one app in another place, or gone when `to` is below 0.

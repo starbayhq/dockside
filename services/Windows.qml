@@ -16,6 +16,8 @@ Item {
   required property var keyFor
   // Whether the dock hides from windows, and so needs to know where they are.
   property bool watchPlaces: false
+  // Not while nobody can see it.
+  property bool awake: true
 
   // On normal workspaces: { key, ws, address, focused, pid, monitor, output, toplevel, source }.
   property var windows: []
@@ -59,13 +61,14 @@ Item {
   property string placed: ""
 
   function read() {
-    var known = new Map(), places = []
+    var known = new Map(), places = [], floating = false
     var mapped = []
     Hyprland.toplevels.values.forEach(function(t) {
       var ipc = t.lastIpcObject || {}
       if (t.workspace && ipc.at && ipc.size && !ipc.hidden && ipc.mapped !== false)
         places.push({ ws: t.workspace.id, monitor: t.monitor, at: [ipc.at[0], ipc.at[1]], size: [ipc.size[0], ipc.size[1]],
           fullscreen: ipc.fullscreen >= 2 })
+      if (ipc.floating && t.wayland && t.wayland.activated) floating = true
       var record = tracker.record(t, ipc)
       if (!record) return
       var before = tracker.known.get(t)
@@ -74,6 +77,7 @@ Item {
       mapped.push(record)
     })
     tracker.known = known
+    tracker.floating = floating
     var signature = JSON.stringify(places.map(function(p) { return [p.ws, p.monitor && p.monitor.id, p.at, p.size, p.fullscreen] }))
     if (signature !== tracker.placed) { tracker.placed = signature; tracker.places = places }
     tracker.mapped = Workspaces.reuse(tracker.mapped, mapped)
@@ -117,6 +121,15 @@ Item {
   // Hyprland says that a window moved, but not where to.
   function refresh() { soon.restart() }
   Timer { id: soon; interval: 120; onTriggered: Hyprland.refreshToplevels() }
+  // Nor does it say when a floating window is dragged about or resized, so look
+  // for as long as one has the focus.
+  property bool floating: false
+  Timer {
+    interval: 1000
+    repeat: true
+    running: tracker.watchPlaces && tracker.floating && tracker.awake
+    onTriggered: Hyprland.refreshToplevels()
+  }
 
   // ---- asking for attention -------------------------------------------------
 

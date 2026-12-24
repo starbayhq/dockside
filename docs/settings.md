@@ -16,7 +16,7 @@ The file is `~/.config/dockside/config.json`. It holds only what you changed, an
 }
 ```
 
-If the file has a mistake in it, Dockside keeps the settings it had and saves nothing until you fix it. Keys it doesn’t know stay in the file.
+If the file has a mistake in it, Dockside keeps the settings it had and saves nothing until you fix it. If you change a setting in the file and on the dock at the same moment, the file wins and the dock tells you. Keys it doesn’t know stay in the file.
 
 ## Appearance
 
@@ -30,6 +30,8 @@ If the file has a mistake in it, Dockside keeps the settings it had and saves no
 | `corners` | `theme`, `rounded`, `square` | `theme` |
 | `radius` | 0 to 32, used with `rounded` | 12 |
 | `density` | `relaxed`, `compact`, `dense` | `compact` |
+
+`blur` needs Hyprland’s own blur. If that is off, Dockside turns it on, with the values that Omarchy’s see-through bar and dock use, and other see-through windows are blurred too. Hyprland gets its own values back when you turn off `blur`, choose the background `none` or turn off Dockside.
 
 ## Icons
 
@@ -66,7 +68,7 @@ If the bar is on the edge you chose, the dock goes to the opposite one until tha
 
 ## Apps you keep
 
-`pins` is a list of up to 24 apps, in the order they show. Each is the name of the app’s `.desktop` file without its ending, such as `firefox` for `firefox.desktop`.
+`pins` is a list of apps, in the order they show. The dock shows the first 24 of those that are installed. Each is the name of the app’s `.desktop` file without its ending, such as `firefox` for `firefox.desktop`.
 
 ## Folders
 

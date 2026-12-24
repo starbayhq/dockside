@@ -1,0 +1,34 @@
+# What changes under the user's hands, with animations on.
+OPTIONS = dict(settings=dict(motion="reduced", collapse=False, folders=[dict(path="~/Downloads", sort="name", view="fan")]))
+records("xdg-open")
+apps_and_folder()
+dragging = lambda: run("dock.dockWindows[0].dragging")
+def numbers(): return run("dock.dockWindows[0].sections.map(s => s.id)")
+
+# An app closes while its icon is being dragged: the dock lets go and goes on.
+drag(app("nvim", 3), spot("Section", ws=1), drop=False); until(dragging)
+started[-1].kill(); until(lambda: "3" not in spaces()); until(dragging, False); pointer.button(0)
+window("foot", 4); goto(1); until(numbers, [1, 2, 4]); until(lambda: inside("Section"), 3)
+# Also one that is kept in the dock, and taken off it meanwhile.
+run("dock.togglePin('btop')"); until(lambda: shows("PinnedRow")); sleep(.3)
+drag(spot("DockArt"), (480, 200), drop=False); until(dragging)
+run("dock.togglePin('btop')"); until(dragging, False); pointer.button(0); away()
+assert run("dock.config.pins") == []; sleep(.8)
+
+# The file under the press becomes another one: it is not opened.
+def opened(): return run("dock.dockWindows[0].folderOpen")
+click(spot("FolderIcon")); until(opened); point(text("b.txt")); sleep(.3); pointer.button(1)
+os.rename(HOME + "/Downloads/b.txt", HOME + "/Downloads/z.txt"); text("z.txt"); sleep(.2); pointer.button(0)
+sleep(.4); assert asked() == [] and opened()
+click(text("a.txt")); until(asked, [f"xdg-open {HOME}/Downloads/a.txt"]); until(opened, False)
+
+# A copy goes on when the folder leaves the dock, and says so if it fails.
+records("omarchy-notification-send"); os.remove(HOME + "/asked")
+put("bin/cp", '#!/bin/bash\nsleep .6\nexec /usr/bin/cp "$@"\n', 0o755)
+def copy(*names): run("dock.files.copyInto(dock.config.folders[0], %s)" % json.dumps([put(f"other/{n}", n) for n in names]))
+def there(): return sorted(n for n in os.listdir(HOME + "/Downloads") if n in ("one", "two", "three") or n.startswith("."))
+copy("one", "two"); sleep(.3); run("dock.editFolder(0, null)"); until(lambda: run("dock.files === null"))
+until(there, ["one", "two"]); sleep(.3); assert asked() == [] and there() == ["one", "two"]
+run("dock.addFolder('~/Downloads')"); until(lambda: run("dock.files !== null"))
+copy("three"); os.remove(HOME + "/other/three"); run("dock.editFolder(0, null)")
+until(asked, ["omarchy-notification-send Some files could not be copied."]); assert there() == ["one", "two"]

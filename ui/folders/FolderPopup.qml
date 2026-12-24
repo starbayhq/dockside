@@ -97,6 +97,8 @@ Item {
   property var rows: []
   property var liveEntries: []
   onEntriesChanged: {
+    // The file on its way out would go from under the drag. The popup closes after.
+    if (dockWindow.draggingOut) return
     liveEntries = entries
     if (Folders.sameFolderRows(rows, entries)) return
     rows = entries
@@ -163,13 +165,21 @@ Item {
   Component.onCompleted: if (folderItem) startOpen()
   // The pointer on a file: a click opens it, a drag takes it to whatever takes
   // files, a window or a folder on the dock. The popup stays until that ends.
+  // A folder that changes can put another file under the same press: that is
+  // neither opened nor taken.
   component FileMouse: MouseArea {
     id: mouse
     property var entry: null
+    signal picked()
+    readonly property string path: entry ? entry.path : ""
+    property string pressedPath: ""
+    onPressed: pressedPath = path
+    onClicked: if (path === pressedPath) picked()
     // The FileThumb the drag shows.
     property Item thumb: null
     property size dragSize: Qt.size(pop.dockWindow.iconSize, pop.dockWindow.iconSize)
-    readonly property bool taken: !!entry && (pressed || drag.active)
+    property bool carried: false
+    readonly property bool taken: !!entry && (pressed || carried)
     hoverEnabled: true
     cursorShape: Qt.PointingHandCursor
     onContainsMouseChanged: if (entry) pop.hover(entry, containsMouse)
@@ -178,7 +188,7 @@ Item {
     Drag.mimeData: taken ? { "text/uri-list": Folders.fileUrl(entry.path) + "\r\n" } : ({})
     Drag.imageSource: taken && thumb ? thumb.source : ""
     Drag.imageSourceSize: dragSize
-    Drag.active: drag.active && !!entry
+    Drag.active: carried
     Drag.onDragFinished: {
       pop.dockWindow.draggingOut = false
       pop.dockWindow.closeFolder()
@@ -187,7 +197,10 @@ Item {
       id: drag
       target: null
       enabled: !!mouse.entry
-      onActiveChanged: if (active) pop.dockWindow.draggingOut = true
+      onActiveChanged: {
+        mouse.carried = active && mouse.path === mouse.pressedPath
+        if (mouse.carried) pop.dockWindow.draggingOut = true
+      }
     }
   }
   NumberAnimation { id: growAnim; target: pop; property: "grow"; to: 1; duration: pop.dock.duration(220); easing.type: Easing.OutCubic }
@@ -277,7 +290,7 @@ Item {
           entry: blade.entry
           thumb: bladeIcon
           dragSize: Qt.size(pop.fanIcon, pop.fanIcon)
-          onClicked: blade.more ? pop.openFolder() : pop.open(blade.entry)
+          onPicked: blade.more ? pop.openFolder() : pop.open(blade.entry)
         }
       }
     }
@@ -453,7 +466,7 @@ Item {
           anchors.fill: parent
           entry: cell.modelData
           thumb: cellIcon
-          onClicked: pop.open(cell.modelData)
+          onPicked: pop.open(cell.modelData)
         }
       }
     }
@@ -502,7 +515,7 @@ Item {
           anchors.fill: parent
           entry: line.modelData
           thumb: lineIcon
-          onClicked: pop.open(line.modelData)
+          onPicked: pop.open(line.modelData)
         }
       }
     }

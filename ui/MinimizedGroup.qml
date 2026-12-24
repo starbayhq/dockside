@@ -69,14 +69,17 @@ Item {
   }
   onWaitingChanged: { countIn(); next() }
   Component.onDestruction: if (counted) dock.outputs.viewers--
-  // A window whose display stays off must not keep it asking.
+  // A window whose display stays off must not keep it asking. Only the time that
+  // the dock is out counts, and it starts again every time it comes out.
   Timer {
     id: tired
     property bool expired: false
     interval: 10000
-    running: tray.wanted > 0 && !expired
+    running: tray.waiting
     onTriggered: expired = true
   }
+  readonly property bool out: dockWindow.shown
+  onOutChanged: tired.expired = false
   onWantedChanged: { tired.expired = false; if (tired.running) tired.restart(); Qt.callLater(tray.next) }
 
   readonly property var awake: dock.outputs.awake

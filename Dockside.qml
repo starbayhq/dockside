@@ -102,6 +102,7 @@ Item {
     id: tracker
     keyFor: apps.keyFor
     watchPlaces: root.config.autohide === "smart"
+    awake: root.displayAwake && !root.sessionLocked
     onActed: root.acted()
   }
   signal acted()
@@ -126,9 +127,10 @@ Item {
 
   // The apps kept in the dock. One that was uninstalled doesn't show, and is
   // back when it is installed again.
-  readonly property var pins: config.pins.filter(function(key) { return !apps.missing(key) })
+  readonly property var pins: config.pins.filter(function(key) { return !apps.missing(key) }).slice(0, Config.PINS_MAX)
   function pinned(key) { return config.pins.includes(key) }
   function togglePin(key) {
+    if (!root.pinned(key) && root.pins.length >= Config.PINS_MAX) { root.notify(root.t("pins.full", Config.PINS_MAX)); return }
     settings.change({ pins: root.pinned(key) ? Config.movePin(config.pins, key, -1) : config.pins.concat([key]) })
   }
   // To the place of the one that shows at `to`.
@@ -257,6 +259,8 @@ Item {
   // ---- the docks --------------------------------------------------------------
 
   readonly property alias dockWindows: docks.instances
+  // At least one of them is out.
+  readonly property bool dockShown: dockWindows.some(function(w) { return w && w.shown })
   Variants {
     id: docks
     model: settings.loaded && !(root.omarchy && root.omarchy.setupPending) ? Quickshell.screens : []

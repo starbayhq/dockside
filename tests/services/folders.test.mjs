@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { missing, shell } from "./shell.mjs"
 
@@ -59,21 +59,34 @@ test("a stack keeps the first three, and a closed folder asks for nothing", { sk
   await s.until("listing.result && listing.result.failed", true)
 })
 
-test("dropped files are copied in, and the folder says when that failed", { skip: missing }, async t => {
-  const s = await shell(t, `property var said: []
-  property var dirty: []
+test("dropped files are copied in, also when the shell ends meanwhile, and a failure is told", { skip: missing }, async t => {
+  const s = await shell(t, `property var dirty: []
   Services.Files {
     id: files
     dock: QtObject {
       property var theme: ({ named: {}, css: c => "#123456", svg: s => s, backdrop: "#000000" })
-      function notify(text) { root.said = root.said.concat([text]) }
-      function t(key) { return key }
+      function t(key, a1) { return a1 ? key + " " + a1 : key }
     }
     onDirty: function(dir) { root.dirty = root.dirty.concat([dir]) }
-  }`, ({ put }) => { put("one file", "1"); put("two", "2"); put("into/two", "old") })
+  }`, ({ put }) => {
+    put("one file", "1"); put("two", "2"); put("into/two", "old")
+    chmodSync(put("omarchy-notification-send", '#!/bin/sh\necho "$1" >> "$HOME/said"\n'), 0o755)
+  })
+  const there = file => existsSync(join(s.home, file))
+  const wait = async file => { for (let i = 0; i < 200 && !there(file); i++) await new Promise(done => setTimeout(done, 20)); assert.ok(there(file), file) }
   await s.run(`files.copyInto({ path: "~/into/" }, [Quickshell.env("HOME") + "/one file", Quickshell.env("HOME") + "/two"])`)
   await s.until("root.dirty", [join(s.home, "into")])
-  for (const file of ["one file", "two 2"]) assert.ok(existsSync(join(s.home, "into", file)), file)
+  for (const file of ["one file", "two 2"]) assert.ok(there("into/" + file), file)
+  assert.equal(there("said"), false)
   await s.run(`files.copyInto({ path: "~/absent" }, [Quickshell.env("HOME") + "/two"])`)
-  await s.until("root.said", ["drop.copyFailed"])
+  await wait("said")
+  assert.equal(readFileSync(join(s.home, "said"), "utf8"), "drop.copyFailed\n")
+  // The shell goes in the middle of a copy.
+  chmodSync(s.put("cp", '#!/bin/sh\ntouch "$HOME/copying"\nsleep .6\nexec /usr/bin/cp "$@"\n'), 0o755)
+  await s.run(`files.copyInto({ path: "~/into" }, [Quickshell.env("HOME") + "/said"])`)
+  await wait("copying")
+  await s.run("Qt.quit()").catch(() => {})
+  await wait("into/said")
+  await new Promise(done => setTimeout(done, 100))
+  assert.deepEqual(readdirSync(join(s.home, "into")).sort(), ["one file", "said", "two", "two 2"])
 })

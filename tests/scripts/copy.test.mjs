@@ -115,3 +115,34 @@ test("a failed copy cleans a read-only partial directory without changing the so
   assert.equal(readFileSync(join(src,"note"), "utf8"), "data")
   assert.deepEqual(readdirSync(dest), [])
 })
+
+test("a copy says itself what went wrong, and where something is left", t => {
+  const { dir, dest } = fixture(t), file = join(dir, "note")
+  const said = () => existsSync(join(dir, "said")) ? readFileSync(join(dir, "said"), "utf8") : ""
+  writeFileSync(file, "data")
+  writeFileSync(join(dir, "omarchy-notification-send"), '#!/bin/sh\nprintf "%s\\n" "$1" >> "$HOME/said"\n', { mode: 0o700 })
+  const run = (...args) => spawnSync("/bin/bash", [copy, "--say", "Failed.", "Left in %1 (100% & more).", ...args],
+    { env: { HOME: dir, PATH: dir + ":/usr/bin" }, timeout: 5000 }).status
+  assert.equal(run(dest, file), 0)
+  assert.equal(said(), "")
+  assert.equal(run(dest, join(dir, "missing")), 1)
+  assert.equal(said(), "Failed.\n")
+  // The folder itself is gone.
+  assert.equal(run(join(dir, "nowhere"), file), 1)
+  assert.equal(said(), "Failed.\nFailed.\n")
+  // What was copied so far can't be taken away.
+  writeFileSync(join(dir, "rm"), "#!/bin/sh\nexit 1\n", { mode: 0o700 })
+  assert.equal(run(dest, join(dir, "missing")), 1)
+  assert.match(said().split("\n")[2], /^Left in \.dockside-[a-zA-Z0-9]{8} \(100% & more\)\.$/)
+})
+
+test("a copy that is told to stop leaves nothing half done", async t => {
+  const { dir, dest } = fixture(t), file = join(dir, "note")
+  writeFileSync(file, "data")
+  writeFileSync(join(dir, "cp"), '#!/bin/sh\ntouch "$HOME/copying"\nsleep .5\nexec /usr/bin/cp "$@"\n', { mode: 0o700 })
+  const child = execFile("/bin/bash", [copy, dest, file], { env: { HOME: dir, PATH: dir + ":/usr/bin" } }, () => {})
+  while (!existsSync(join(dir, "copying"))) await new Promise(done => setTimeout(done, 10))
+  child.kill()
+  await new Promise(done => child.on("exit", done))
+  assert.deepEqual(readdirSync(dest), [])
+})

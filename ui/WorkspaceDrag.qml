@@ -27,7 +27,7 @@ Item {
 
   function start(item, at) {
     if (source || dock.spaces.reordering || dockWindow.dragging || item.gone) return
-    dockWindow.dropLeaving()
+    dockWindow.dropLeaving(true)
     dockWindow.menus.close()
     dockWindow.closeFolder()
     dockWindow.closePreview()

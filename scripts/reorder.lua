@@ -10,23 +10,40 @@ local state = os.getenv("XDG_STATE_HOME")
 if not state or state == "" then state = os.getenv("HOME") .. "/.local/state" end
 state = state .. "/omarchy/"
 
+local ABSENT = 2 -- ENOENT
+
+-- Nil only if there is no such file. One that can't be read stops the move
+-- before anything has changed.
 local function read(path)
-  local file = io.open(path, "rb")
-  if not file then return nil end
-  local text = file:read("a")
+  local file, problem, code = io.open(path, "rb")
+  if not file then
+    assert(code == ABSENT, problem)
+    return nil
+  end
+  local text, trouble = file:read("a")
   file:close()
-  return text
+  return assert(text, trouble)
+end
+
+local function remove(path)
+  local ok, problem, code = os.remove(path)
+  assert(ok or code == ABSENT, problem)
 end
 
 -- In place of the old file at once, or not at all.
 local function write(path, text)
-  if not text then
-    os.remove(path)
-    return
+  if not text then return remove(path) end
+  local new = path .. ".dockside"
+  -- Whatever has this name is left over, or a link to a file of someone else's.
+  remove(new)
+  local file = assert(io.open(new, "wb"))
+  local ok, problem = file:write(text)
+  local closed, trouble = file:close()
+  if ok and closed then ok, problem = os.rename(new, path) end
+  if not (ok and closed) then
+    os.remove(new)
+    error(problem or trouble)
   end
-  local file = assert(io.open(path .. ".dockside", "wb"))
-  local ok = file:write(text) and file:close()
-  assert(ok and os.rename(path .. ".dockside", path), "Could not save a layout")
 end
 
 local function layoutFile(id) return state .. "workspace-layouts/" .. id .. ".lua" end
@@ -116,8 +133,11 @@ end
 
 local ok, problem = pcall(reorder)
 if not ok then
-  for i = #undo, 1, -1 do pcall(undo[i]) end
-  print("[dockside] " .. tostring(problem))
+  print("[dockside] Could not reorder workspaces: " .. tostring(problem))
+  for i = #undo, 1, -1 do
+    local back, trouble = pcall(undo[i])
+    if not back then print("[dockside] Could not put everything back: " .. tostring(trouble)) end
+  end
 end
 hl.dispatch(hl.dsp.event("dockside " .. token .. (ok and " ok" or " failed")))
 return hl.dsp.no_op()

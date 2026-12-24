@@ -51,7 +51,8 @@ test("kept apps are desktop ids, each once, and never a long row", () => {
     ["zen", "org.gnome.Files", "__proto__"])
   // Pins used to be an object, one list for each workspace.
   assert.deepEqual(Config.pins({ shelf: ["zen"], 3: ["mail"] }), [])
-  assert.equal(Config.pins(Array.from({ length: 60 }, (_, i) => "app" + i)).length, Config.PINS_MAX)
+  // All stay in the list; the dock shows the first of those that are installed.
+  assert.equal(Config.pins(Array.from({ length: 60 }, (_, i) => "app" + i)).length, 60)
 })
 
 test("an app moves to the place it is dropped on, and out", () => {

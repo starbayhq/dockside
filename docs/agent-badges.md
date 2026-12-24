@@ -13,7 +13,7 @@ Dockside shows which windows have a coding agent, and what it is doing.
 
 A folded workspace shows one badge for all its windows. Waiting comes before working, and working before done.
 
-You can turn off either one under **Settings → Icons**. With both off, Dockside doesn’t look for agents at all.
+You can turn off either one under **Settings → Icons**. With both off, Dockside doesn’t look for agents at all. It doesn’t look while the dock is hidden either, and catches up when it comes out.
 
 ## T3 Code
 
@@ -50,6 +50,6 @@ The icon shows by itself. For the badge, tell Dockside what Claude Code is doing
 omarchy-shell dockside agent <session> <working|waiting|done|end> <pid,pid,...>
 ```
 
-`<session>` is a name of your choice. The numbers are the agent’s process and the ones that started it, nearest first. The badge goes on the first of them that has a window. When the agent’s own process ends, its badge goes within 20 seconds.
+`<session>` is a name of your choice. The numbers are the agent’s process and the ones that started it, nearest first. The badge goes on the first of them that has a window. When the agent’s own process ends, its badge goes within 20 seconds, or as the dock comes out.
 
 If several windows belong to one process, Dockside can’t tell which of them the agent is in, and shows nothing.

@@ -1,7 +1,29 @@
 #!/bin/bash
+# Copies files into a folder:
+#   copy-into.sh [--say <failed> <left over in %1>] <folder> <file>...
+# With --say it notifies the user itself, since it can outlive the dock.
+#
 # Stage each item on the destination filesystem. A competing drop, a directory
 # or even a dangling symlink must never become the target of a recursive copy.
 set -eu
+failed="" leftover="" stage=""
+if [[ $1 == --say ]]; then failed=$2; leftover=$3; shift 3; fi
+finish() {
+  local status=$? words=$failed
+  trap - EXIT
+  if [[ $stage ]]; then
+    # cp can leave read-only copies behind on an error. Only adjust the
+    # directories in our unpublished copy, never symlinks or the source.
+    if [[ -d $stage/item && ! -L $stage/item ]]; then
+      find -P "$stage" -type d -exec chmod u+rwx -- {} \; 2>/dev/null || :
+    fi
+    rm -rf -- "$stage" || status=1 words=${leftover//"%1"/"${stage##*/}"}
+  fi
+  if (( status )) && [[ $words ]]; then omarchy-notification-send "$words" || :; fi
+  exit "$status"
+}
+trap finish EXIT
+
 dest=$1; shift
 [[ -d $dest && $# -gt 0 ]] || exit 1
 # Keep staging, cleanup and publishing on the same filesystem even if
@@ -18,19 +40,7 @@ fits() {
   (( ${#1} <= limit ))
 }
 
-stage=$(mktemp -d -- "$dest/.dockside-XXXXXXXX") || exit 1
-cleanup() {
-  # cp can leave read-only copies behind on an error. Only adjust the
-  # directories in our unpublished copy, never symlinks or the source.
-  if [[ -d $stage/item && ! -L $stage/item ]]; then
-    find -P "$stage" -type d -exec chmod u+rwx -- {} \; 2>/dev/null || :
-  fi
-  if ! rm -rf -- "$stage"; then
-    printf '%s\n' "${stage##*/}"
-    exit 1
-  fi
-}
-trap cleanup EXIT
+stage=$(mktemp -d -- "$dest/.dockside-XXXXXXXX")
 
 for src in "$@"; do
   src=${src%/}

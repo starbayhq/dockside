@@ -108,7 +108,9 @@ Item {
   readonly property bool pictured: !!picture && thumbnail.status === Image.Ready
   readonly property var toplevel: win ? win.toplevel : null
   onToplevelChanged: { picture = null; tries = 0 }
-  readonly property bool wantsPicture: dock.config.minimizedPreviews && !leaving && shown && index < Windows.MINIMIZED_THUMBS
+  readonly property bool allowed: dock.config.minimizedPreviews
+  onAllowedChanged: { picture = null; tries = 0 }
+  readonly property bool wantsPicture: allowed && !leaving && shown && index < Windows.MINIMIZED_THUMBS
     && !!toplevel && !!win.monitor && !picture && tries < 2
   property bool counted: false
   onWantsPictureChanged: {

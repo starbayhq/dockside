@@ -19,3 +19,26 @@ until(lambda: [f["path"] for f in saved().get("folders", [])], ["~/Downloads", "
 type_in(HOME + "/Downloads/"); key("Return"); sleep(.4); assert len(saved()["folders"]) == 2
 click(text("Remove")); until(lambda: [f["path"] for f in saved()["folders"]], ["~/Downloads/Sub"])
 key("Escape"); until(lambda: "dockside-settings" in layers(), False)
+
+# All of it by keys: a choice, a switch and a slider, which come into view, and a folder.
+def focus():
+    """What has the keyboard, by its words."""
+    return run("(() => { let f = ''; const look = i => { if (i.activeFocus) f = i.title || i.label || i.text || named(i); Array.from(i.children).forEach(look) };"
+               " look(windows().find(w => named(w) === 'SettingsPanel').contentItem); return f })()")
+def tab_to(words):
+    for _ in range(40):
+        key("Tab"); sleep(.02)
+        if focus() == words: return
+    raise AssertionError(f"Tab never gets to {words}")
+ipc("settingsPage", "appearance"); until(lambda: "dockside-settings" in layers()); sleep(.3)
+tab_to("Black"); key("Return"); until(lambda: saved().get("background"), "black"); assert focus() == "Black"
+tab_to("Opacity"); key("Right", "Right", "Left"); until(lambda: saved().get("opacity"), 37)
+tab_to("Border"); key("space"); until(lambda: saved().get("border"), True)
+tab_to("Extra compact"); key("space"); until(lambda: saved().get("density"), "dense")
+x, y, w, h = rect("HintButton", title="Extra compact"); px, py, pw, ph = layers()["dockside-settings"]
+assert py < y and y + h < py + ph - 42, "out of view"
+sleep(.2); picture("by-keys")
+# The arrows go to another page from anywhere, and the keyboard with them.
+key("Down"); text("Icon size"); until(focus, "Card"); tab_to("Icon size"); key("Left"); until(lambda: saved().get("iconSize"), 39)
+ipc("settingsPage", "folders"); text("Add"); tab_to("Remove"); key("Return"); until(lambda: saved()["folders"], [])
+until(focus, "Card"); key("Escape"); until(lambda: "dockside-settings" in layers(), False)
