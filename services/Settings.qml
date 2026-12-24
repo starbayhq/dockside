@@ -133,6 +133,7 @@ Item {
     onTriggered: empty ? settings.refuse("it is empty") : settings.take({}, false)
   }
 
+  Timer { id: again; interval: 150; onTriggered: file.reload() }
   FileView {
     id: file
     path: settings.path
@@ -142,7 +143,9 @@ Item {
     // The dock can't show before it knows its settings, so don't wait a frame.
     blockLoading: true
     printErrors: false
-    onFileChanged: reload()
+    // A change that comes while an earlier one is still being read can go
+    // unnoticed, so look once more.
+    onFileChanged: { reload(); again.restart() }
     onLoaded: settings.read(text())
     onLoadFailed: function(error) {
       settings.written = null

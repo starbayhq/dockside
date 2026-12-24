@@ -56,6 +56,19 @@ test("settings: edits by hand are read, and what the dock doesn't know is kept",
   assert.equal(await s.run("settings.value.size === undefined"), true)
 })
 
+test("settings: a file that changes again while it is being read is read again", { skip: missing }, async t => {
+  const s = await shell(t, body, ({ put }) => put(at, `{ "size": 1 }`))
+  const file = join(s.home, at), big = "x".repeat(6e6)
+  for (let n = 1; n <= 8; n++) {
+    s.put(at + ".big", `{ "size": 0, "mine": "${big}" }`)
+    s.put(at + ".new", `{ "size": ${n} }`)
+    renameSync(file + ".big", file)
+    await new Promise(done => setTimeout(done, 1 + n % 2))
+    renameSync(file + ".new", file)
+    await s.until("settings.value.size", n, 2000)
+  }
+})
+
 test("settings: a change on its way never overwrites what was written to the file meanwhile", { skip: missing }, async t => {
   const s = await shell(t, body + `
   // Changes a setting and the file at once, as if someone saved it in between.
