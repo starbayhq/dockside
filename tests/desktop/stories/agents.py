@@ -19,6 +19,12 @@ click(app("foot")); until(focused, "Claude"); until(lambda: run(agent)["state"],
 # The badge goes with the agent.
 goto(2); tell("working"); until(lambda: run(agent)["state"], "working")
 until(lambda: shows("IconStack", agentState="working") and shows("AgentBadge", state="working"))
+# The preview adds one live badge for the terminal and none for htop.
+point(spot("Section", ws=1))
+until(lambda: shows("Preview", ws=1))
+until(lambda: len(rects("AgentBadge", state="working")), 2)
+tell("waiting"); until(lambda: len(rects("AgentBadge", state="waiting")), 2)
+away(); until(lambda: not shows("Preview"))
 started[-2].terminate(); until(lambda: run("Object.keys(dock.windows).length"), 1)
 until(lambda: shows("AgentBadge"), False)
 # Turned off, nothing is loaded.

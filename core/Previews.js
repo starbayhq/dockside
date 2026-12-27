@@ -89,6 +89,20 @@ function previewLayout(windows, area, boxW, boxH, inset) {
   })
 }
 
+// Captures require an actual intersection. A painted edge can reach a
+// pixel farther, even when the rest of the tile is outside the clip.
+function tileInView(t, boxW, boxH, margin) {
+  return t.x < boxW + margin && t.y < boxH + margin
+    && t.x + t.width > -margin && t.y + t.height > -margin
+}
+
+// A top-right badge can extend past a tiny tile, or be completely out of
+// view on a wide one. Its 1.25x pulse adds an eighth of its size per side.
+function badgeInView(t, boxW, boxH, size, inset) {
+  var badge = { x: t.x + t.width - inset - size, y: t.y + inset, width: size, height: size }
+  return tileInView(badge, boxW, boxH, Math.ceil(size / 8) + 1)
+}
+
 // Keep the full layout and click targets. Only the most recently used
 // visible tiles get streams, and only while their monitor still agrees
 // with the workspace. A scrolling workspace can have many offscreen tiles.
@@ -99,8 +113,7 @@ function previewCaptures(layout, byAddress, monitor, boxW, boxH) {
   if (!monitor) return live
   layout.filter(function(t) {
     var w = byAddress[t.address]
-    return w && w.toplevel && w.monitor === monitor
-      && t.x < boxW && t.y < boxH && t.x + t.width > 0 && t.y + t.height > 0
+    return w && w.toplevel && w.monitor === monitor && tileInView(t, boxW, boxH, 0)
   }).sort(function(a, b) { return b.z - a.z })
     .slice(0, LIVE_PREVIEWS).forEach(function(t) { live[t.address] = byAddress[t.address].toplevel })
   return live

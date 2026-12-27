@@ -74,9 +74,11 @@ tests/desktop/run.sh measure-stock
 
 The first command measures Dockside and the second measures the installed Omarchy dock. Each starts a fresh Quickshell with Omarchy’s app library in the same sandbox. Both start with 24 windows across six workspaces and no pins. Dockside also shows a stack from a folder with 300 files and has agent detection enabled.
 
-Run the commands separately on the same machine and compare the middle result of several runs. The first line measures elapsed time to the first dock surface. The other timings are CPU time for the shell and its completed helpers. Memory is private to the shell process. These numbers include the test shell and exclude the compositor. A reading of zero can mean the measurement was below the resolution of the system clock.
+Run the commands separately on the same machine and compare the middle result of several runs. Set `DOCKSIDE_HZ` to 60, 120 or 144 and `DOCKSIDE_SCALE` to 2 or 1.5. The runner verifies the nested display mode. “Until it shows” measures elapsed time to the first dock surface. The other timings are CPU time for the shell and its completed helpers. These numbers include the test shell and exclude the compositor. A reading of zero can mean the measurement was below the resolution of the system clock.
 
 The test averages CPU time over 60 window focus requests, 40 workspace changes and 12 open-and-close cycles. It runs once with the dock out and again with tiled windows covering the edge. The second pass uses Dockside’s smart hiding and Omarchy’s first-app setting. The first focus request can select the current window. Idle readings are per second. The shell’s process clock includes all its threads. Completed helpers are counted in whole clock ticks.
+
+The CPU run also repeats the 12 visible open-and-close cycles outside the 112-action totals. Compare shell and helper time in `measure.json` and the change in memory between the first visible pass and this replay. Private memory belongs to the shell. Resident graphics buffers can be shared, so keep the figures separate. One replay measures the change after warming up. Use the longer retention test to investigate continuing growth.
 
 To count dock frame swaps for the same actions, run `tests/desktop/run.sh measure-frames` and `tests/desktop/run.sh measure-stock-frames`. The counter must see the dock appear before the test begins. A swap can include an empty surface while hidden. These runs print counts and skip writing `measure.json` so the recording overhead stays out of CPU comparisons.
 
@@ -90,13 +92,15 @@ Run the same harness against two copies of Dockside on an idle machine. Each com
 tests/desktop/check-performance.sh /absolute/path/to/before
 DOCKSIDE_HZ=120 tests/desktop/check-performance.sh /absolute/path/to/before refresh
 tests/desktop/check-performance.sh /absolute/path/to/before measure
+DOCKSIDE_HZ=144 tests/desktop/check-performance.sh /absolute/path/to/before scale
+DOCKSIDE_HZ=120 tests/desktop/check-performance.sh --stock measure
 tests/desktop/check-performance.sh /absolute/path/to/before all
 tests/desktop/check-performance.sh --stock all
 ```
 
 Use `all` with a previous build to run the active and refresh checks at 60, 120 and 144 Hz, followed by one extended memory check on the current build. With `--stock all` it runs only the shared active comparisons at those rates. Each rate and workload gets three pairs. Let the commands finish in sequence. Running several headless desktops on the same GPU can inflate CPU times and delay frames even when the desktops use different CPU cores.
 
-For a single run, set `TREE` to the copy to measure and pass an output folder to `run.sh`. To check saved measurements again, set `out` to a folder printed above and use the corresponding file name (`active.json`, `per-frame.json`, `refresh.json` or `measure.json`).
+For a single run, set `TREE` to the copy to measure and pass an output folder to `run.sh`. To check saved measurements again, set `out` to a folder printed above and use the corresponding file name (`active.json`, `per-frame.json`, `refresh.json`, `scale.json` or `measure.json`). Add `--stock` when the first group came from Omarchy’s dock. Stock comparisons report differences without applying thresholds.
 
 ```sh
 python3 tests/desktop/compare.py --before "$out"/before/*/measure.json --after "$out"/after/*/measure.json
@@ -107,6 +111,7 @@ The checker requires at least three distinct results per group with matching wor
 - The 112-action check uses a 10 ms margin for the visible and hidden totals. Idle readings, individual actions and private memory help diagnose a change.
 - The active check uses the same margin for each action, each edge’s keyboard total and the combined totals. It checks GPU time when the driver reports it. A missing counter is different from zero GPU time.
 - The refresh check compares the 95th percentile in each run. It allows one frame for time to first swap and 2 ms for frame intervals at both scales.
+- The scale check applies those timing margins to the grid, with 10 ms for shell and total CPU, 50 µs for GPU time per swap and two swaps for a drop in frame count. All margins use the same percentage tolerance. Preview and pulse sweep readings are diagnostic.
 
 ### Active rendering
 
@@ -118,7 +123,7 @@ For a shorter comparison of active rendering, run `tests/desktop/run.sh measure-
 
 Each sample in `active.json` splits CPU time into `shell` and `helpers` in milliseconds. A background scan that finishes during a pulse can add a whole clock tick to the total. Use the shell reading to investigate rendering and the combined `cpu` value to check the cost of the dock as a whole.
 
-During a single attention pulse on a settled dock, the pulsing icon can draw above a cached card. The card still updates when its contents change. Moving the pointer into the dock, a second pulse, or an overlapping badge can put the icon back in the regular row. Fractional scales also use the regular row when the panel spans a fractional number of device pixels. Compare the same edge and panel dimensions across runs. The `pulse` desktop story checks the glow in captured frames, and `attention` checks the handoff to hover and cancellation.
+During a single pulse or bounce on a settled dock, the moving icon can draw above a cached card and shadow. The card still updates when its contents change. Moving the pointer into the dock, a second pulse or an overlapping badge can put the icon back in the regular row. Fractional scales also use the regular row when the panel spans a fractional number of device pixels. Compare the same edge and panel dimensions across runs. The `pulse` desktop story checks the glow in captured frames and the pause between hops. The `attention` story checks the handoff to hover and cancellation.
 
 During zoom and lift the card can cache its shadow and the icons the pointer has yet to visit. Each visited icon stays above the card until the pointer leaves the row, so one can shrink while its neighbor grows. Rows with overlapping artwork or terminal logos keep all their icons together. The cells keep their original hit targets. The app name can reuse its own texture at whole display scales if the font fits.
 
@@ -134,13 +139,15 @@ The first display has four workspaces with six apps each. The second has 84 diff
 
 The test records twelve full folds with and without the workers. Each sample includes every swap time, measured in milliseconds from the switch request. Check where long intervals occur. The rounded width can reach its last pixel before the 220 ms animation releases its clip. The test also checks that swaps stop at rest.
 
-After disconnecting the second display, the test visits its workspace, crosses three stacks 24 times in total, then waits for a preview. It repeats the sweep during an attention pulse. Compare `sweepCpuMs` and `pulseSweep` across builds. The measured CPU time includes completed shell helpers and excludes the load workers and compositors.
+After disconnecting the second display, the test visits its workspace, crosses three stacks 24 times in total, then waits for a preview. It repeats the sweep during an attention pulse. Compare `sweepCpuMs`, `previewOpen` and `pulseSweep` across builds. The preview sample includes the remaining dwell and capture startup. It counts popup swaps while the sweep counts dock swaps. CPU and GPU counters cover the shell, including other work during that interval. Total CPU includes completed shell helpers and excludes the load workers and compositors.
 
 The final samples cover a short context menu, a large folder and cleanup. The test waits for the menu overlay to be released before opening the grid. This exercises creating a new surface. Reopening a folder within two seconds can reuse the existing surface and costs less on some systems.
 
 `gridOpen` records shell, helper and thread CPU for 700 ms from the request to open the grid. The test checks the 120 entries and the total count after that interval. Report medians across fresh processes and keep the individual samples. Compare `gridOpen.frames` (popup swap times in milliseconds) with `gridOpen.threads`, `gridOpen.switches` and `gridOpen.helpers`. Large increases in GUI and Wayland thread activity while the directory scan stays cheap can indicate that the compositor is holding on to buffers.
 
 The overlay requests blur only while a popup or drag is visible. Hyprland's layer rule supplies the alpha threshold so blur follows the artwork. Forcing blur on the whole layer keeps it active through the empty two-second reuse period and can stall drawing the next popup.
+
+Workspace previews, grids and lists lay out against the full available strip. The overlay can omit empty space around a single card while keeping room for the whole slide. It grows when another popup needs more space and keeps that allocation until release. Check `preview.overlay` and `folder.overlay` for the actual size in logical pixels. Fans, Quick Look, drags and menus can require the full span.
 
 ### CPU per frame
 

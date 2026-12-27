@@ -50,25 +50,27 @@ PanelWindow {
   property int reservedRoom: 0
   onRequestedRoomChanged: if (requestedRoom > reservedRoom) reservedRoom = requestedRoom
   readonly property int depth: dockWindow.dockExtent + Math.min(dockWindow.popupRoom, Math.max(reservedRoom, requestedRoom))
-  implicitWidth: vertical ? depth : 0
-  implicitHeight: vertical ? 0 : depth
+  implicitWidth: vertical ? depth - cut : 0
+  implicitHeight: vertical ? 0 : depth - cut
   exclusionMode: ExclusionMode.Ignore
 
   // ---- where there is room ------------------------------------------------------
 
-  // This window spans the bar's and the dock's own space. Keep every popup
-  // between them.
+  // Lay out against the original full strip, independently of the Wayland
+  // buffer. In particular, narrowing the buffer must not reflow a grid.
+  readonly property int stripWidth: vertical ? depth : screen ? screen.width : 0
+  readonly property int stripHeight: !vertical ? depth : screen ? screen.height : 0
   readonly property int gap: dockWindow.gap
-  readonly property int screenX: screen && dockWindow.position === "right" ? screen.width - width : 0
-  readonly property int screenY: screen && dockWindow.position === "bottom" ? screen.height - height : 0
+  readonly property int screenX: screen && dockWindow.position === "right" ? screen.width - stripWidth : 0
+  readonly property int screenY: screen && dockWindow.position === "bottom" ? screen.height - stripHeight : 0
   function inset(edge, outside) {
     if (dockWindow.position === edge) return dockWindow.dockExtent
     return Math.max(0, (dockWindow.barEdge === edge ? dockWindow.barSize : 0) - outside)
   }
   readonly property real minX: gap + inset("left", screenX)
   readonly property real minY: gap + inset("top", screenY)
-  readonly property real maxX: width - gap - inset("right", screen ? screen.width - width - screenX : 0)
-  readonly property real maxY: height - gap - inset("bottom", screen ? screen.height - height - screenY : 0)
+  readonly property real maxX: stripWidth - gap - inset("right", screen ? screen.width - stripWidth - screenX : 0)
+  readonly property real maxY: stripHeight - gap - inset("bottom", screen ? screen.height - stripHeight - screenY : 0)
   readonly property real roomWidth: Math.max(0, maxX - minX)
   readonly property real roomHeight: Math.max(0, maxY - minY)
 
@@ -82,6 +84,61 @@ PanelWindow {
       ? Qt.point(w.leading ? minX : maxX - popup.width, Math.max(minY, Math.min(maxY - popup.height, start)))
       : Qt.point(Math.max(minX, Math.min(maxX - popup.width, start)), w.leading ? minY : maxY - popup.height)
   }
+
+  // For a single card, leave out the empty ends of the strip and the
+  // unused space behind the card. Keep the dock side for its slide-in.
+  // A fan, a drag or overlapping popups need the whole strip.
+  readonly property var bounds: {
+    const w = dockWindow
+    if (!screen || !w.overlayWanted) return null
+    const full = { before: 0, after: 0, depth: depth }
+    if (w.menuOpen || w.iconDragging || w.welcomeOpen || w.folderOpen === w.previewOpen) return full
+    const p = w.folderOpen ? folder.item : preview.item
+    if (!p || !p.visible || !p.width || !p.height) return null
+    // An unscanned folder can replace the placeholder grid with a fan
+    // before the compositor has applied the layer's initial margins.
+    if (w.folderOpen && (!p.listing || p.view === "fan" || p.lookEntry)) return full
+    const start = w.along(p.at)
+    return {
+      before: start - gap,
+      after: w.lengthOf(screen) - start - w.lengthOf(p) - gap,
+      depth: w.dockExtent + (vertical ? p.width : p.height) + 2 * gap
+    }
+  }
+  // Grow only. A rescan or a move to another preview can need more room,
+  // but closing one mustn't resize the layer under the pointer.
+  property var reserved: null
+  // The empty layer can outlive a turn or a resolution change. Its old
+  // margins could add up to more than the new edge's entire length.
+  readonly property int span: screen ? dockWindow.lengthOf(screen) : 0
+  onSpanChanged: if (!dockWindow.overlayWanted) reserved = null
+  onVerticalChanged: if (!dockWindow.overlayWanted) reserved = null
+  onBoundsChanged: {
+    if (!bounds) return
+    reserved = reserved ? {
+      before: Math.min(reserved.before, bounds.before),
+      after: Math.min(reserved.after, bounds.after),
+      depth: Math.max(reserved.depth, bounds.depth)
+    } : bounds
+  }
+  // Move the origin by whole device pixels, even at fractional scales.
+  function trim(space) {
+    let pixels = Math.max(0, Math.floor(space))
+    while (pixels > 0 && !Number.isInteger(pixels * dockWindow.pixelScale)) --pixels
+    return pixels
+  }
+  // A fractional buffer extent is rounded by the compositor. Changing
+  // it would stretch the same rounding error over fewer pixels.
+  readonly property int cut: reserved && Number.isInteger(depth * dockWindow.pixelScale) ? trim(depth - reserved.depth) : 0
+  readonly property bool trimEnds: !!reserved && Number.isInteger(span * dockWindow.pixelScale)
+  readonly property int before: trimEnds ? trim(reserved.before) : 0
+  readonly property int after: trimEnds ? trim(reserved.after) : 0
+  margins.left: vertical ? 0 : before
+  margins.right: vertical ? 0 : after
+  margins.top: vertical ? before : 0
+  margins.bottom: vertical ? after : 0
+  readonly property int cutX: vertical ? (dockWindow.leading ? 0 : cut) : margins.left
+  readonly property int cutY: vertical ? margins.top : (dockWindow.leading ? 0 : cut)
 
   // The layer stays mapped for two seconds after the last popup closes.
   // Clear its blur with the last frame so Hyprland doesn't keep blurring
@@ -141,8 +198,8 @@ PanelWindow {
       maxHeight: overlay.roomHeight
       readonly property point at: section ? overlay.placement(picture, section, undefined,
         dockWindow.bodyStart + dockWindow.stripStart(section) + section.openLength / 2) : Qt.point(0, 0)
-      x: at.x
-      y: at.y
+      x: at.x - overlay.cutX
+      y: at.y - overlay.cutY
     }
   }
 
@@ -163,8 +220,8 @@ PanelWindow {
       maxWidth: overlay.roomWidth
       maxHeight: overlay.roomHeight
       readonly property point at: overlay.placement(popup, folderItem, overlay.vertical ? height / 2 : anchorX)
-      x: at.x
-      y: at.y
+      x: at.x - overlay.cutX
+      y: at.y - overlay.cutY
     }
   }
 

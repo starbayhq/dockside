@@ -72,8 +72,8 @@ PanelWindow {
   readonly property string barEdge: dock.barEdge
   onBarEdgeChanged: if (ready && menuOpen) menus.close()
   readonly property int barSize: dock.bar && screen ? (dock.bar.barSizes?.[screen.name] || dock.bar.barSize || 0) : 0
-  // Hyprland may shorten this window at the bar, while the overlay spans the
-  // whole display.
+  // Hyprland may shorten this window at the bar. Overlay placement uses
+  // coordinates along the full display.
   readonly property int startInset: {
     if (!screen || barEdge === (vertical ? "bottom" : "right")) return 0
     const barFirst = barEdge === (vertical ? "top" : "left")
@@ -768,10 +768,14 @@ PanelWindow {
   }
 
   readonly property Item pulseIcon: {
-    if (Object.values(dock.urgent).filter(state => state === "pulse").length !== 1
-        || dock.config.attention !== "pulse" || engaged || centering !== 1
-        || cellSide * 2 < iconSize * 0.1) return null
-    return settledSection()?.pulseIcon() ?? null
+    const requests = Object.values(dock.urgent)
+    if (!requests.length || engaged || centering !== 1 || cellSide * 2 < iconSize * 0.1) return null
+    // A steady request can still hop when its row unfolds.
+    if (dock.config.attention === "bounce") {
+      if (requests.length !== 1 || requests[0] !== "pulse") return null
+    } else if (dock.config.attention !== "pulse" || requests.filter(state => state === "pulse").length !== 1) return null
+    const icon = settledSection()?.pulseIcon()
+    return icon && (icon.pulses || icon.bouncing) ? icon : null
   }
   // A 15% zoom needs 7.5% clearance at either end of the row.
   readonly property Item hoverRow: {
@@ -793,9 +797,9 @@ PanelWindow {
 
   Loader {
     id: shadowLoader
-    // Include the shadow in the hover texture. Outside hover it stays
-    // independent of the card's opacity while dragging the apps button.
-    parent: window.hoverRow ? body : window.contentItem
+    // Cache the shadow with the card. While dragging the apps button
+    // it stays independent of the card's opacity.
+    parent: artLayer.target ? body : window.contentItem
     z: -1
     // An anchor to the same item can retain its old sibling offset
     // when that item becomes the parent.
@@ -976,9 +980,8 @@ PanelWindow {
     hideSource: true
     // A pin or folder can still be lowering as the pointer reaches
     // the row. Include the entire lift, even with dense spacing.
-    readonly property int pad: window.hoverRow
-      ? Math.max(2, (shadowLoader.item?.spread ?? 0) + 1,
-                 Math.round(window.iconSize * 0.18) + window.iconOffset - window.inset - window.gap + 1) : 2
+    readonly property int pad: Math.max(2, (shadowLoader.item?.spread ?? 0) + 1,
+      Math.round(window.iconSize * 0.18) + window.iconOffset - window.inset - window.gap + 1)
     x: visible ? Math.floor((body.x - pad) / 4) * 4 : 0
     y: visible ? Math.floor((body.y - pad) / 4) * 4 : 0
     width: visible ? Math.ceil((body.x + body.width + pad) / 4) * 4 - x : 0

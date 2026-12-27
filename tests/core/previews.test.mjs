@@ -47,6 +47,37 @@ test("only four recent visible tiles stream, without dropping or reordering the 
   assert.deepEqual(layout, original)
 })
 
+test("an antialiased edge can still paint without taking a live preview slot", () => {
+  const monitor = display("DP-1")
+  const byAddress = { a: { monitor, toplevel: {} } }
+  const tile = { address: "a", width: 10, height: 10 }
+  const live = t => Object.keys(Previews.previewCaptures([t], byAddress, monitor, 100, 60))
+  for (const [x, y, dx, dy] of [[-10, 20, 1, 0], [100, 20, -1, 0], [30, -10, 0, 1], [30, 60, 0, -1]]) {
+    const edge = { ...tile, x, y }
+    assert.equal(Previews.tileInView(edge, 100, 60, 1), true)
+    assert.deepEqual(live(edge), [])
+    const outside = { ...tile, x: x - dx, y: y - dy }
+    assert.equal(Previews.tileInView(outside, 100, 60, 1), false)
+    const inside = { ...tile, x: x + dx, y: y + dy }
+    assert.deepEqual(live(inside), ["a"])
+  }
+})
+
+test("a preview badge can cross the clip independently of its tile", () => {
+  const badge = t => Previews.badgeInView(t, 100, 60, 16, 4)
+  // The resting badge just misses the edge, but its pulse reaches it.
+  const tiny = { x: 120, y: 0, width: 1, height: 1 }
+  assert.equal(Previews.tileInView(tiny, 100, 60, 1), false)
+  assert.equal(badge(tiny), true)
+  assert.equal(badge({ ...tiny, x: 122 }), false)
+  assert.equal(badge({ ...tiny, x: 40, y: -21 }), true)
+  assert.equal(badge({ ...tiny, x: 40, y: -23 }), false)
+  const wide = { x: 0, y: 5, width: 150, height: 20 }
+  assert.equal(Previews.tileInView(wide, 100, 60, 1), true)
+  assert.equal(badge(wide), false)
+  assert.equal(badge({ ...wide, width: 100 }), true)
+})
+
 test("the workspace and each captured frame keep their aspect ratio under either constraint", () => {
   assert.deepEqual(Previews.fitSize(5120, 1440, 320, 200), { width: 320, height: 90 })
   assert.deepEqual(Previews.fitSize(900, 1600, 320, 160), { width: 90, height: 160 })

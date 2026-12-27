@@ -26,6 +26,10 @@ for edge in ("left", "right", "top"):
         pointer.jump(*spot("Section", ws=2))
         until(lambda: shows("Preview"))
         assert layers()["dockside"][2] == depth
+        x, y, w, h = rect("Preview")
+        left, top, width, height = layers()["dockside-overlay"]
+        assert left <= x and x + w <= left + width and top <= y and y + h <= top + height
+        if edge == "left": assert height < pointer.h
         away(); until(lambda: not shows("Preview"))
     open_menu(app("foot")); sleep(.3); picture(edge + "-menu"); assert inside("ContextMenu"); key("Escape"); until(menu, False)
     click(spot("FolderIcon")); text("a.txt"); sleep(.3); picture(edge + "-folder"); assert inside("FolderPopup"); key("Escape")

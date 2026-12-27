@@ -24,10 +24,17 @@ click(folder()); until(opened)
 for name in ("Sub", "a.txt", "b.txt", "report.pdf", "song.mp3"): text(name)
 assert readers() == 1
 sleep(.3); picture("popup")
+left, top, span, depth = layers()["dockside-overlay"]
+x, y, w, h = rect("FolderPopup")
+assert left <= x and x + w <= left + span
+assert top <= y and y + h <= top + depth
 # Down into a folder and back by keys, then a file.
 click(text("Sub")); text("inner.txt"); until(readers, 0)
 key("BackSpace"); text("report.pdf"); until(readers, 1)
-point(text("a.txt")); sleep(.2); key("space"); until(lambda: shows("QuickLook")); sleep(.3); picture("look")
+point(text("a.txt")); sleep(.2)
+card = rect("FolderPopup")
+key("space"); until(lambda: shows("QuickLook")); sleep(.3); picture("look")
+assert rect("FolderPopup") == card and layers()["dockside-overlay"][2] == pointer.w
 key("Escape"); until(lambda: shows("QuickLook"), False); assert opened()
 click(text("a.txt")); until(asked, [f"xdg-open {HOME}/Downloads/a.txt"])
 until(opened, False); until(readers, 0)

@@ -29,8 +29,10 @@ def picture_at(point):
 
 until(lambda: run(f"{panel}.animateSections"))
 where = app("foot")
+shadow = rect("Shadow")
 request("foot")
 until(cached, "foot")
+assert rect("Shadow") == shadow
 # Render-thread opacity isn't reflected in QML mid-cycle. Actual pixels
 # around the icon must change even if the window is still swapping frames.
 samples = []
@@ -48,3 +50,37 @@ first.kill()
 until(lambda: not shows("AppIcon", key="foot"))
 assert not cached() and not shows("", resting=.3)
 assert run(f"{panel}.artLayer.children.length") == 0
+
+# Keep the same hit target through both hops and the pause. Switching
+# styles mid-request must put the glow back over that same app.
+run('dock.setOption("attention", "bounce")')
+until(lambda: run("dock.config.attention"), "bounce")
+until(lambda: run(f"{panel}.bodyItem.length === {panel}.fit.width"))
+where = app("btop")
+request("btop")
+until(cached, "btop")
+until(lambda: run(f"{panel}.pulseIcon?.hop > .5"))
+assert app("btop") == where
+sleep(.85)
+run("root.frames = []"); sleep(.25)
+assert run("root.frames.length") == 0 and cached() == "btop"
+run('root.frames = null, dock.setOption("attention", "pulse")')
+until(lambda: shows("", resting=.3))
+assert cached() == "btop" and app("btop") == where
+
+# The warning becomes steady during the last pause. It must not redraw
+# the dock just to hand the resting artwork back to the row.
+request("btop", "activewindowv2")
+until(lambda: not cached())
+request("htop", "activewindowv2")
+run('dock.setOption("attention", "bounce")')
+until(lambda: run("dock.config.attention"), "bounce")
+request("btop")
+until(cached, "btop")
+until(lambda: shows("Bounce", landed=3))
+sleep(.08)
+assert not cached() and shows("AppIcon", key="btop", urgency="pulse")
+run("root.frames = []")
+until(lambda: shows("AppIcon", key="btop", urgency="steady"))
+sleep(.15)
+assert run("root.frames.length") == 0 and app("btop") == where

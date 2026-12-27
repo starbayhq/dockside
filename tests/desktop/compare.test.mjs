@@ -58,6 +58,118 @@ function counted(dock = "dockside") {
 
 const three = data => [data, data, data]
 
+function grid(count = 28, gap = 8, gpuPerSwap = 0.6) {
+  const frames = Array.from({ length: count }, (_, i) => 20 + gap * i)
+  return { hz: 120, windows: 108, files: 10000,
+    gridOpen: { cpu: 40, shell: 30, helpers: 10, gpu: gpuPerSwap * count, frames } }
+}
+
+test("grid checks CPU, GPU per swap, first swap, p95 interval and lost frames separately", t => {
+  const { save, compare } = fixture(t, three(grid()))
+  const slower = grid(20, 12, 0.8)
+  Object.assign(slower.gridOpen, { cpu: 51, shell: 41, frames: slower.gridOpen.frames.map(t => t + 9) })
+  const result = compare([grid(), slower, slower].map(save))
+  assert.equal(result.status, 1, result.stderr)
+  assert.match(result.stdout, /grid\.cpu\s+40\.00\s+51\.00.*REGRESSION/)
+  assert.match(result.stdout, /grid\.shell.*REGRESSION/)
+  assert.match(result.stdout, /grid\.gpuPerSwap\s+600\.00\s+800\.00.*µs GPU\/swap.*REGRESSION/)
+  assert.match(result.stdout, /grid\.frames\s+28\.00\s+20\.00.*minimum.*REGRESSION/)
+  assert.match(result.stdout, /grid\.first\s+20\.00\s+29\.00.*REGRESSION/)
+  assert.match(result.stdout, /grid\.interval\s+8\.00\s+12\.00.*REGRESSION/)
+  // Rendering more frames at the same unit cost can raise total GPU time.
+  assert.equal(compare([grid(36, 6), grid(36, 6), slower].map(save)).status, 0)
+  // A single long interval is outside the p95 for this sample.
+  const noisy = grid(26, 10, 0.65)
+  noisy.gridOpen.frames = noisy.gridOpen.frames.map((t, i) => t + (i ? 22 : 8))
+  noisy.gridOpen.helpers += 10
+  noisy.gridOpen.cpu += 10
+  assert.equal(compare(three(noisy).map(save), "--tolerance", "0").status, 0)
+})
+
+test("the scale report shows preview and overlapping animation costs per swap", t => {
+  const sample = { swaps: 25, gpu: 5, cpu: 17, shell: 7, helpers: 10 }
+  const base = { ...grid(), previewOpen: sample, pulseSweep: sample }
+  const { save, compare } = fixture(t, three(base))
+  const after = { ...base, previewOpen: { ...sample, swaps: 50 } }
+  const result = compare(three(after).map(save))
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /previewOpen\.gpuPerFrame\s+200\.00\s+100\.00/)
+  assert.match(result.stdout, /pulseSweep\.perFrame\s+280\.00\s+280\.00/)
+  assert.equal(compare(three({ ...base, pulseSweep: { ...sample, swaps: 0 } }).map(save)).status, 2)
+})
+
+test("grid requires comparable scenes, complete timings and consistent GPU support", t => {
+  const data = grid()
+  data.gridOpen.gpu = null
+  const { save, compare } = fixture(t, three(data))
+  const valid = three(data).map(save)
+  const result = compare(valid)
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /GPU counters unavailable/)
+  assert.equal(compare(valid, "--stock").status, 2)
+  for (const bad of [
+    grid(), { ...data, hz: 144 }, { ...data, files: 100 }, { ...data, windows: 50 },
+    { ...data, dock: "omarchy-dock" }, { ...data, scale: 1.5 }, { ...data, refresh: {} },
+    ...[{ cpu: 50 }, { gpu: undefined }, { frames: null }, { frames: [0, 200] },
+      { frames: [20, 25, 30] }, { frames: [20, 19, 220] }, { frames: [0, false, 220] }]
+      .map(row => ({ ...data, gridOpen: { ...data.gridOpen, ...row } }))
+  ]) {
+    const invalid = compare([save(bad), ...valid.slice(1)])
+    assert.equal(invalid.status, 2)
+    assert.doesNotMatch(invalid.stderr, /Traceback/)
+  }
+})
+
+function detailed(dock, visible = 100, privateMiB = 20, change = 2) {
+  const data = { ...run(visible), dock, hz: 120, scale: 1.5, private: privateMiB }
+  const parts = shell => ({ shell, helpers: 0 })
+  const memory = (privateMiB, graphicsMiB) => ({ privateMiB, graphicsMiB })
+  for (const row of [data.visible, data.hidden])
+    row.breakdown = Object.fromEntries(Object.entries(row).map(([key, ms]) => [key, parts(ms)]))
+  return { ...data, idleBreakdown: parts(0), hiddenIdleBreakdown: parts(0), replay: parts(12),
+    memory: { idle: memory(12, 10), visible: memory(privateMiB, 14),
+      replay: memory(privateMiB + change, 13), hidden: memory(20, 10) } }
+}
+
+test("stock 112-action comparison is diagnostic and keeps replay and memory deltas per run", t => {
+  const { save, compare } = fixture(t, three(detailed("omarchy-dock")))
+  const data = detailed("dockside", 200)
+  const after = [data, detailed("dockside", 200, 30, 10), detailed("dockside", 200, 40, 1)].map(save)
+  assert.equal(compare(after).status, 2)
+  const result = compare(after, "--stock")
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /120 Hz at 1\.5x/)
+  assert.match(result.stdout, /visible\.total\s+100\.00\s+200\.00/)
+  assert.match(result.stdout, /visible\.shell\.launch\s+25\.00\s+50\.00/)
+  assert.match(result.stdout, /hiddenIdle\.helpers.*ms\/s/)
+  assert.match(result.stdout, /replay\.shell\s+12\.00\s+12\.00/)
+  assert.match(result.stdout, /private\.delta\s+2\.00\s+2\.00.*MiB/)
+  assert.match(result.stdout, /graphics\.delta\s+-1\.00\s+-1\.00.*MiB/)
+  assert.doesNotMatch(result.stdout, /limit|REGRESSION/)
+  const broken = structuredClone(data)
+  broken.visible.breakdown.focus.helpers++
+  for (const bad of [run(), broken, { ...data, hz: 60 }, { ...data, scale: 2 },
+    { ...data, replay: null }, { ...data, memory: {} }, { ...data, dock: "omarchy-dock" }]) {
+    assert.equal(compare([save(bad), ...after.slice(1)], "--stock").status, 2)
+  }
+})
+
+test("measure keeps replay outside the CPU gate and accepts unavailable graphics memory", t => {
+  const data = detailed("dockside")
+  for (const sample of Object.values(data.memory)) sample.graphicsMiB = null
+  const { save, compare } = fixture(t, three(data))
+  data.replay.helpers = 50
+  const result = compare(three(data).map(save))
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /Graphics memory unavailable/)
+  assert.match(result.stdout, /replay\.total\s+12\.00\s+62\.00/)
+  assert.match(result.stdout, /visible\.total.*limit/)
+  assert.doesNotMatch(result.stdout, /replay.*limit|visible\.shell\.total.*limit/)
+  data.memory.replay.graphicsMiB = 1
+  assert.equal(compare(three(data).map(save)).status, 2)
+  assert.equal(compare(three(detailed("dockside")).map(save)).status, 2)
+})
+
 test("CPU per frame combines shell time and swaps within each run, excluding helpers", t => {
   const data = counted()
   data["per-frame"].right.focus.swaps = 300

@@ -34,6 +34,7 @@ Item {
     Math.min(dockWindow.previewHeight, maxHeight - 2 * pad))
   readonly property int boxWidth: Math.round(size.width)
   readonly property int boxHeight: Math.round(size.height)
+  readonly property int badgeSize: Math.round(dockWindow.iconSize * 0.42)
 
   readonly property var windows: section ? dock.windows.filter(function(w) { return w.ws === preview.ws }).map(dock.withPlace) : []
   readonly property var byAddress: {
@@ -105,6 +106,10 @@ Item {
         z: 1 / (1 - place.z)
         width: place.width
         height: place.height
+        // A clip alone still submits offscreen artwork. Keep the keyed
+        // tiles and their geometry as a scrolling workspace moves.
+        readonly property bool inView: Previews.tileInView(place, preview.boxWidth, preview.boxHeight, 1)
+        visible: inView || badgeLoader.active
 
         Rectangle {
           anchors.fill: parent
@@ -117,7 +122,7 @@ Item {
             height: side
             sourceSize.width: side * 2
             sourceSize.height: side * 2
-            source: tile.win ? preview.dock.iconFor(tile.win.key) : ""
+            source: tile.inView && side > 0 && tile.win ? preview.dock.iconFor(tile.win.key) : ""
             visible: !capture.item || !capture.item.blended
             asynchronous: true
           }
@@ -155,13 +160,20 @@ Item {
           border.color: mouse.containsMouse ? Look.accent : Util.alpha(Commons.Color.foreground, 0.15)
         }
 
-        AgentBadge {
-          state: tile.win ? preview.dock.agentState([tile.win]) : ""
-          size: Math.round(preview.dockWindow.iconSize * 0.42)
-          motion: preview.dock.animates
+        Loader {
+          id: badgeLoader
           anchors.right: parent.right
           anchors.top: parent.top
           anchors.margins: 4
+          readonly property string agentState: tile.win
+            && Previews.badgeInView(tile.place, preview.boxWidth, preview.boxHeight, preview.badgeSize, anchors.margins)
+            ? preview.dock.agentState([tile.win]) : ""
+          active: agentState !== ""
+          sourceComponent: AgentBadge {
+            state: badgeLoader.agentState
+            size: preview.badgeSize
+            motion: preview.dock.animates
+          }
         }
 
         MouseArea {

@@ -69,11 +69,13 @@ wait_for "$XDG_RUNTIME_DIR/wayland-relay"
 cat > ~/hyprland.lua <<'C'
 hl.config({ animations = { enabled = false }, misc = { disable_hyprland_logo = true, disable_splash_rendering = true, disable_watchdog_warning = true }, xwayland = { enabled = false } })
 C
-# Keep the full-motion benchmark settings across any startup config reload.
-if [[ $2 == measure-active || $2 == measure-refresh ]]; then
-  scale=2
-  if [[ $2 == measure-active ]]; then scale=$DOCKSIDE_SCALE; fi
+# A startup reload can undo the mode set by set_display() and fall back to 60 Hz.
+if [[ $2 == measure || $2 == measure-active || $2 == measure-refresh ]]; then
+  scale=$DOCKSIDE_SCALE
+  if [[ $2 == measure-refresh ]]; then scale=2; fi
   printf 'hl.monitor({ output = "", mode = "%s@%s", position = "auto", scale = %s })\n' "$size" "$DOCKSIDE_HZ" "$scale" >> ~/hyprland.lua
+fi
+if [[ $2 == measure-active || $2 == measure-refresh ]]; then
   echo 'hl.config({ animations = { enabled = true }, input = { follow_mouse = 0 } })' >> ~/hyprland.lua
 fi
 export HYPRLAND_NO_CRASHREPORTER=1 HYPRLAND_NO_RT=1 HYPRLAND_NO_SD_NOTIFY=1 HYPRLAND_NO_SD_VARS=1 HYPRLAND_NO_SD_TARGET=1

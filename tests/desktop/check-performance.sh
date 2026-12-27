@@ -6,7 +6,7 @@ umask 077
 here=$(dirname "$(realpath "$0")")
 current=$(realpath "$here/../..")
 usage() {
-  echo "Usage: $0 BEFORE_DIR [active|per-frame|per-frame-all|refresh|measure|all]  or  $0 --stock [active|per-frame|per-frame-all|all]  or  $0 --retention|--extended" >&2
+  echo "Usage: $0 BEFORE_DIR [active|per-frame|per-frame-all|refresh|measure|scale|all]  or  $0 --stock [active|per-frame|per-frame-all|measure|all]  or  $0 --retention|--extended" >&2
   exit 2
 }
 (( $# == 1 || $# == 2 )) || usage
@@ -14,7 +14,7 @@ mode=${2-active}
 options=()
 case $1 in
   --stock)
-    [[ $mode == active || $mode == per-frame || $mode == per-frame-all || $mode == all ]] || usage
+    case $mode in active|per-frame|per-frame-all|measure|all) ;; *) usage ;; esac
     baseline=$current
     options+=(--stock) ;;
   --retention|--extended)
@@ -23,7 +23,7 @@ case $1 in
   *)
     [[ -f "$1/Dockside.qml" ]] || usage
     baseline=$(realpath -- "$1")
-    case $mode in active|per-frame|per-frame-all|refresh|measure|all) ;; *) usage ;; esac ;;
+    case $mode in active|per-frame|per-frame-all|refresh|measure|scale|all) ;; *) usage ;; esac ;;
 esac
 cache=${XDG_CACHE_HOME:-$HOME/.cache}
 mkdir -p "$cache"
@@ -44,7 +44,7 @@ pairs() {
   local -a order
   [[ $workload != measure ]] || story=measure
   first=$story
-  if (( ${#options[@]} )); then first=measure-stock-$workload; fi
+  if (( ${#options[@]} )); then first=${story/#measure/measure-stock}; fi
   for n in 1 2 3; do
     order=(before after)
     if (( n == 2 )); then order=(after before); fi

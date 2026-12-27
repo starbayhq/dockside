@@ -40,6 +40,8 @@ What changed in Dockside, newest first.
 - Build only the app icons that fit, size short menus to their rows and share one corner mask across minimized cards. Run minimized card lifts and folder fan zooms on the render thread.
 - Skip preview lookups during quick pointer sweeps, reduce repeated window searches and bound memory while sorting large folders by date. Exercise full motion with 108 windows on two displays and a 10,000-file folder.
 - Release blur when the last popup closes so reopening a folder after cleanup needs less CPU. Keep the overlay available for quick reopens and restore blur with the next popup.
+- Draw less empty space around workspace previews, folder grids and lists. Skip artwork outside a preview while keeping badges that reach into view.
+- Reuse the dock and its shadow during a single attention bounce or pulse. Check popup frame timing, GPU time per swap and memory after repeated window launches.
 
 ## 0.1.1
 

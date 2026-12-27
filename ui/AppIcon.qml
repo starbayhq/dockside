@@ -52,13 +52,14 @@ Item {
     file: Qt.resolvedUrl("Bounce.qml")
     values: ({ active: true })
   }
+  readonly property bool bouncing: !!bounce.item?.inProgress
   readonly property real hop: bounce.item ? bounce.item.hop : 0
   readonly property int lift: (hoverStyle === "lift" ? Math.round(size * 0.18) : 0) + Math.round(size * 0.35 * hop)
 
   // Keep both layers in step even if a badge appears mid-lift. The
   // focus marks belong above the artwork and below the badges.
   property Item hoverParent: null
-  readonly property Item artParent: hoverParent || (pulses && dockWindow.pulseIcon === icon ? dockWindow.artLayer : icon)
+  readonly property Item artParent: hoverParent || (urgency === "pulse" && dockWindow.pulseIcon === icon ? dockWindow.artLayer : icon)
   readonly property bool animateLift: lively && hop === 0
   component Raised: LiftLayer {
     parent: icon.artParent

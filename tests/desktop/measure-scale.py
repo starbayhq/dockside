@@ -58,9 +58,9 @@ def folds(label):
 
 
 hz = int(os.environ["DOCKSIDE_HZ"])
-results = dict(hz=hz, windows=108, files=10000)
+results = dict(hz=hz, scale=2, windows=108, files=10000)
 config('{ animations = { enabled = true }, input = { follow_mouse = 0 } }')
-set_display(2)
+set_display(results["scale"])
 for i in range(results["files"]): put(f"Downloads/note-{i}.txt")
 first = ask("monitors")[0]["name"]
 put(".local/state/omarchy/monitors/workspaces", f"0\t{first}\tone\n1\tSECOND\ttwo\n")
@@ -113,14 +113,27 @@ goto(3); away(); sleep(.6)
 # Cross other stacks too quickly to request a preview. Then stay long
 # enough to check that a real preview still opens with all its windows.
 targets = [spot("Section", ws=ws) for ws in (1, 2, 4)]
+
+
+def sweep():
+    for target in targets * 8:
+        pointer.jump(*target)
+        sleep(.05)
+
+
 before = cost()
-for target in targets * 8:
-    pointer.jump(*target)
-    sleep(.05)
+sweep()
 results["sweepCpuMs"] = cost() - before
 assert not run("dock.dockWindows[0].previewOpen")
-until(lambda: shows("Preview", ws=4))
+# Include the remaining dwell and capture startup, without polling the
+# scene while the preview draws. Count only the popup's own swaps.
+run("root.popupFrames = []")
+results["previewOpen"] = measure_render("previewOpen", lambda: sleep(1))
+results["previewOpen"]["swaps"] = run("root.popupFrames.length")
+run("root.popupFrames = null")
+assert results["previewOpen"]["swaps"] > 0 and shows("Preview", ws=4)
 assert run("dock.dockWindows[0].previewSection?.items.length") == 6
+sample("preview")
 away(); until(lambda: "dockside-overlay" not in layers())
 # Repeat the sweep with a continuous animation. Measure the frame
 # intervals without any IPC or scene queries between pointer changes.
@@ -130,18 +143,15 @@ run(f'{tracker}.checkAttention("urgent", "{address}")')
 until(lambda: run(f'dock.urgent["{address}"]') == "pulse")
 sleep(.2)
 run("root.frames = []")
-before = cost()
-for target in targets * 8:
-    pointer.jump(*target)
-    sleep(.05)
-used = cost() - before
+render = measure_render("pulseSweep", sweep)
 frames = run("root.frames")
 run("root.frames = null")
 assert len(frames) >= .7 * hz * 1.2, frames
 assert run(f'dock.urgent["{address}"]') == "pulse"
 gaps = [b - a for a, b in zip(frames, frames[1:])]
-results["pulseSweep"] = dict(cpuMs=used, gapP95Ms=p95(gaps), maxGapMs=max(gaps), intervals=len(gaps))
+results["pulseSweep"] = dict(cpuMs=render["cpu"], gapP95Ms=p95(gaps), maxGapMs=max(gaps), intervals=len(gaps))
 print("pulseSweep", results["pulseSweep"], flush=True)
+results["pulseSweep"].update(render, swaps=len(frames))
 away()
 dispatch(f'hl.dsp.focus({{ window = "address:{address}" }})')
 until(lambda: not run(f'dock.urgent["{address}"]'))
@@ -173,5 +183,7 @@ key("Escape"); until(lambda: query("popupClosed"))
 until(lambda: "dockside-overlay" not in layers())
 sleep(.3)
 sample("released")
+current = ask("monitors")[0]
+assert (current["refreshRate"], current["scale"]) == (hz, results["scale"]), current
 with open(OUT + "/scale.json", "w") as report:
     json.dump(results, report, indent=2)
