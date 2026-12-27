@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell.Wayland
+import qs.Commons
 import "../core/Fit.js" as Fit
 import "../core/Previews.js" as Previews
 import "../core/Windows.js" as Windows
@@ -26,7 +27,7 @@ Item {
   // 0 a stack, 1 a row.
   property real progress: folded ? 0 : 1
   Behavior on progress {
-    enabled: tray.dockWindow.animateFold
+    enabled: tray.visible && tray.dockWindow.animateFold
     NumberAnimation { duration: tray.dock.duration(220); easing.type: Easing.OutCubic }
   }
   readonly property real unfold: dockWindow.animateFold ? progress : folded ? 0 : 1
@@ -41,12 +42,12 @@ Item {
   readonly property real cardScale: unfold + (1 - unfold) * small / dockWindow.iconSize
 
   readonly property real rowLength: visibleCount > 0
-    ? Fit.stackWidth(dockWindow.fit, stacked) * (1 - unfold) + Math.max(0, row.naturalLength) * unfold : 0
+    ? Fit.stackWidth(dockWindow.metrics, stacked) * (1 - unfold) + Math.max(0, row.naturalLength) * unfold : 0
   // How much of the first card is there: the line and the margins open with it,
   // and at 0 the gap the strip leaves before this group is taken back.
   readonly property real presence: Math.min(1, Math.max(0, rowLength / Math.max(1, dockWindow.cellSize)))
   readonly property real margin: dockWindow.fit.cardPad * presence
-  readonly property real leadSpace: margin + (1 + dockWindow.fit.gap * 2) * presence - dockWindow.fit.gap
+  readonly property real leadSpace: margin + (1 + dockWindow.fitGap * 2) * presence - dockWindow.fitGap
   readonly property real length: visibleCount > 0 ? Math.round(leadSpace + rowLength + margin) : 0
   visible: visibleCount > 0
   implicitWidth: vertical ? dockWindow.slotSize : length
@@ -140,6 +141,18 @@ Item {
   Timer { id: settled; property bool done: false; interval: 250; running: true; onTriggered: done = true }
 
   // ---- cards ----------------------------------------------------------------------
+
+  // Every card has the same outline, including while the stack unfolds.
+  // Share one texture for the mask. Each tile still owns its picture.
+  readonly property alias corners: corners
+  Rectangle {
+    id: corners
+    width: tray.card.width
+    height: tray.card.height
+    radius: GraphicsInfo.api === GraphicsInfo.Software ? 0 : Math.min(Style.cornerRadius, 2)
+    visible: false
+    layer.enabled: radius > 0 && tray.visible
+  }
 
   DockRow {
     id: row

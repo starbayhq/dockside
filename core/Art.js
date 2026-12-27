@@ -56,7 +56,24 @@ function iconOptics(pixels, width, height) {
     var nudge = Math.max(-0.04, Math.min(0.04, (mid - sum / area) * scale / (4 * side)))
     return (length / 2 - mid) * scale / side + nudge
   }
-  return { scale: scale, dx: offset((left + right) / 2, sumX, width), dy: offset((top + bottom) / 2, sumY, height) }
+  var dx = offset((left + right) / 2, sumX, width), dy = offset((top + bottom) / 2, sumY, height)
+  return { scale: scale, dx: dx, dy: dy, overflows: scale + 2 * Math.max(Math.abs(dx), Math.abs(dy)) > 1 }
+}
+
+// The optical sample deliberately ignores shadows. Only the actual square
+// raster can tell us that clipping would discard nothing. Check every alpha
+// in the excess plus four texels for filtering, including during cell growth.
+function clearIconRim(pixels, side, fit) {
+  var excess = Math.max(Math.abs(fit.dx), Math.abs(fit.dy)) + (fit.scale - 1) / 2
+  var rim = Math.ceil(side * excess / fit.scale) + 4
+  if (rim * 2 >= side || pixels.length !== side * side * 4) return false
+  for (var y = 0; y < side; y++) {
+    for (var x = 0; x < side; x++) {
+      if (x === rim && y >= rim && y < side - rim) x = side - rim
+      if (pixels[4 * (side * y + x) + 3]) return false
+    }
+  }
+  return true
 }
 
 // `key = "#hex"` lines of a theme's colors.toml.

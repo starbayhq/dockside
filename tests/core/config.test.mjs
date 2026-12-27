@@ -62,6 +62,15 @@ test("an app moves to the place it is dropped on, and out", () => {
   assert.equal(list.join(""), "abcd")
 })
 
+test("a grid drop uses a visible neighbor while preserving missing and running pins", () => {
+  const list = ["missing", "a", "running", "b", "c"]
+  assert.deepEqual(Config.pinBefore(list, "a", "c"), ["missing", "running", "b", "a", "c"])
+  assert.deepEqual(Config.pinBefore(list, "c", "a"), ["missing", "c", "a", "running", "b"])
+  assert.deepEqual(Config.pinBefore(list, "b", "b"), list)
+  assert.deepEqual(Config.pinBefore(list, "new", "a"), ["missing", "new", "a", "running", "b", "c"])
+  assert.deepEqual(Config.pinBefore(list, "a"), ["missing", "running", "b", "c", "a"])
+})
+
 test("animations follow Omarchy, or the dock's own setting", () => {
   const cases = [["theme", false, 180], ["theme", true, 0], ["reduced", false, 90], ["reduced", true, 90], ["off", false, 0]]
   for (const [mode, off, ms] of cases) assert.equal(Config.motionDuration(mode, 180, off), ms)
@@ -87,4 +96,12 @@ test("dock position follows the preference whenever the bar leaves it free", () 
     for (const bar of ["", ...edges])
       assert.equal(Config.dockPosition(edge, bar), edge === bar ? opposite[edge] : edge)
   }
+})
+
+test("the apps button picks the closest available edge, even across the bar", () => {
+  const at = (x, y, bar) => Config.nearestEdge(x, y, 1200, 700, Config.availablePositions(bar))
+  assert.equal(at(340, 8), "top")
+  assert.equal(at(340, 8, "top"), "left")
+  assert.equal(at(1100, 692, "bottom"), "right")
+  assert.equal(at(1180, 660, "right"), "bottom")
 })

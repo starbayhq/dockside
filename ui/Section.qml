@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell.Hyprland
 import qs.Commons
@@ -36,10 +37,12 @@ Item {
   readonly property alias highlight: highlight
   readonly property bool dropTarget: dockWindow.dropSection === sec
 
-  readonly property bool gone: !dockWindow.fit.rows[key]
+  // A fold replaces the fit, but only the two affected rows get new plans.
+  readonly property var currentPlan: dockWindow.fit.rows[key]
+  readonly property bool gone: !currentPlan
   property var lastPlan: ({ count: 0, label: 0, folded: false })
-  readonly property var plan: dockWindow.fit.rows[key] || lastPlan
-  onPlanChanged: lastPlan = plan
+  readonly property var plan: currentPlan || lastPlan
+  onCurrentPlanChanged: if (currentPlan) lastPlan = currentPlan
   // A workspace that is new here grows into the row, and one that is gone shrinks
   // away before the dock lets go of it.
   property bool arrived: !dockWindow.animateSections
@@ -58,13 +61,15 @@ Item {
   readonly property string agentState: dock.itemsAgentState(items)
   readonly property bool urgent: dock.config.attention !== "off" && dock.itemsUrgent(items)
 
-  readonly property int pad: dockWindow.fit.gap
-  readonly property int fullWidth: Fit.rowWidth(dockWindow.fit, count)
-  readonly property int stackWidth: Fit.stackWidth(dockWindow.fit, count)
+  readonly property int pad: dockWindow.fitGap
+  readonly property int fullWidth: Fit.rowWidth(dockWindow.metrics, count)
+  readonly property int stackWidth: Fit.stackWidth(dockWindow.metrics, count)
   readonly property real rowWidth: changing && row.visible && row.naturalLength > 0 ? row.naturalLength : fullWidth
-  readonly property real length: Fit.sectionWidth(dockWindow.fit, labelBox.length, content.length)
+  // Fit.sectionWidth, with the stationary part outside the animation.
+  readonly property real labelWidth: pad + labelBox.length
+  readonly property real length: labelWidth + Math.max(pad, content.length)
   // A preview takes its place before the stack has opened.
-  readonly property real openLength: Fit.sectionWidth(dockWindow.fit, labelBox.length, rowWidth)
+  readonly property real openLength: labelWidth + Math.max(pad, rowWidth)
   width: vertical ? dockWindow.slotSize : length * presence
   height: vertical ? length * presence : dockWindow.slotSize
 
@@ -91,53 +96,83 @@ Item {
 
   // ---- its icons ------------------------------------------------------------------
 
-  readonly property bool showRow: !collapsed || row.visible
+  // A switch back to a visited workspace can reuse its delegates and decoded
+  // images. Large rows still release theirs once the stack has folded.
+  readonly property bool showRow: !collapsed || row.visible || (items.length <= 8 && rowBuilt)
+  // Overflow has its own delegates. Build only the part of the row the
+  // fit can show. Keep a menu's anchor alive if a resize hides its app.
+  readonly property var rowItems: {
+    if (!dockWindow.overflowing || count >= items.length) return items
+    const fitted = items.slice(0, count)
+    const anchor = dockWindow.menus.anchor
+    if (anchor?.ws === ws) {
+      const index = items.findIndex(item => item.key === anchor.key)
+      if (index >= count) fitted.push(items[index])
+    }
+    return fitted
+  }
   readonly property var itemsByKey: {
-    var map = {}
-    if (showRow) items.forEach(function(item, i) { map[item.key] = { item: item, index: i } })
+    var map = new Map()
+    if (showRow) rowItems.forEach(function(item, i) { map.set(item.key, { item: item, index: i }) })
     return map
   }
 
   // An app that opens grows into the row, one that closes shrinks away first:
   // its cell stays (leaving) until then. Not when the row itself is new.
   property bool rowBuilt: false
+  function markBuilt() { if (showRow) rowBuilt = true }
   onShowRowChanged: {
     if (showRow) {
       syncKeys()
-      Qt.callLater(function() { if (sec && sec.showRow) sec.rowBuilt = true })
+      Qt.callLater(sec.markBuilt)
     } else {
+      keys.clear()
       rowBuilt = false
-      leaving = ({})
+      leaving = new Set()
     }
   }
-  onCollapsedChanged: if (collapsed && Object.keys(leaving).length) syncKeys()
-  readonly property bool animateCells: rowBuilt && dockWindow.animateFold && !collapsed && dock.animates
-  property var leaving: ({})
+  onCollapsedChanged: if (collapsed && leaving.size) syncKeys()
+  readonly property bool animateCells: rowBuilt && dockWindow.animateSections && !collapsed
+  property var leaving: new Set()
   // How many are growing or shrinking: then the row is followed frame by frame.
   property int growing: 0
   readonly property bool changing: growing > 0
 
   KeyedModel { id: keys }
-  onItemsChanged: syncKeys()
+  onRowItemsChanged: syncKeys()
   Component.onCompleted: { rowBuilt = showRow; syncKeys(); arrived = true }
   function syncKeys() {
+    // On a compressed dock the fold and fitted count can change in
+    // either order. Wait for both before building the new prefix.
+    if (dockWindow.snapFit) Qt.callLater(sec.applyKeys)
+    else applyKeys()
+  }
+  function applyKeys() {
     if (!showRow) return
-    var next = items.map(function(i) { return i.key }), now = next, keep = {}
+    // A different window of the same app can take focus without any app
+    // entering or leaving. No cells need moving or animating in that case.
+    if (rowItems.length === keys.count && !leaving.size
+        && rowItems.every(function(item, i) { return item.key === keys.get(i).key })) return
+    var next = rowItems.map(function(i) { return i.key }), now = next, keep = new Set()
     if (animateCells) {
       var old = []
       for (var i = 0; i < keys.count; i++) old.push(keys.get(i).key)
       next = Workspaces.withLeaving(old, next)
-      next.forEach(function(key) { if (now.indexOf(key) < 0) keep[key] = true })
+      next.forEach(function(key) { if (now.indexOf(key) < 0) keep.add(key) })
     }
     keys.sync(next)
-    if (Object.keys(keep).length || Object.keys(leaving).length) leaving = keep
+    if (keep.size || leaving.size) leaving = keep
   }
-  function depart(key) {
-    if (!leaving[key]) return
-    for (var i = 0; i < keys.count; i++) if (keys.get(i).key === key) { keys.remove(i); break }
-    var rest = Object.assign({}, leaving)
-    delete rest[key]
-    leaving = rest
+  // A delegate can outlive its section's QML context. Queue cleanup on
+  // the section and handle all cells that finished on the same frame.
+  function finishDepartures() {
+    if (!leaving.size) return
+    var rest = new Set(leaving)
+    for (var i = cells.count - 1; i >= 0; i--) {
+      var cell = cells.itemAt(i)
+      if (cell && cell.grow === 0 && rest.delete(cell.key)) keys.remove(i)
+    }
+    if (rest.size !== leaving.size) leaving = rest
   }
 
   // ---- what lies behind it ----------------------------------------------------------
@@ -181,19 +216,24 @@ Item {
     }
     border.width: sec.dropTarget && !sec.standalone ? 1 : 0
     border.color: sec.ink.accent
-    Behavior on color { ColorAnimation { duration: sec.dock.duration(180) } }
+    Behavior on color {
+      enabled: sec.visible
+      ColorAnimation { duration: sec.dock.duration(180) }
+    }
   }
 
   HoverHandler {
     id: hover
-    onHoveredChanged: {
-      if (!hovered) { if (sec.dockWindow.previewSection === sec) sec.dockWindow.previewHovered(false) }
-      else if (sec.dock.config.previews && !sec.active && !sec.dockWindow.dragging) {
-        // Know where the windows are by the time the preview opens, and whether
-        // its display is on.
-        Hyprland.refreshMonitors()
-        if (sec.dockWindow.canPreview) Hyprland.refreshToplevels()
-      }
+    onHoveredChanged: if (!hovered && sec.dockWindow.previewSection === sec) sec.dockWindow.previewHovered(false)
+  }
+  // A quick sweep across stacks should not request the entire client list
+  // for every one. Still prefetch positions well before the 450 ms dwell.
+  Timer {
+    interval: 120
+    running: hover.hovered && !sec.active && sec.dock.config.previews && !sec.dockWindow.dragging
+    onTriggered: {
+      Hyprland.refreshMonitors()
+      if (sec.dockWindow.canPreview) Hyprland.refreshToplevels()
     }
   }
   Timer {
@@ -216,23 +256,36 @@ Item {
     height: sec.vertical ? length : sec.dockWindow.slotSize
 
     Item {
+      id: number
       anchors.fill: parent
       opacity: sec.active || sec.items.length ? 1 : 0.5
+      readonly property bool warning: sec.agentState === "waiting" || sec.urgent
+      readonly property color color: sec.active ? bold.color : regular.color
+      // Move the number and layout mark together during a fold. Keep
+      // fractional scales and glyphs that need more room drawn directly.
+      layer.enabled: sec.layout !== "" && Number.isInteger(sec.dockWindow.pixelScale)
+        && regular.fits && bold.fits
+      layer.smooth: true
 
-      // Centered by the digits' own outline, not by their text box.
-      TextMetrics { id: digit; font: label.font; text: label.text }
-      Text {
+      // Keep both weights laid out. A switch only changes which one is
+      // shown. Each is centered by the outline of its own glyphs.
+      component Digit: Text {
         id: label
+        textFormat: Text.PlainText
+        TextMetrics { id: digit; font: label.font; text: label.text }
         readonly property rect tight: digit.tightBoundingRect
+        // Leave a pixel on each side for antialiasing.
+        readonly property bool fits: tight.width + 2 * Math.abs(sec.dockWindow.iconOffsetX) + 2 <= number.width
+          && tight.height + 2 * Math.abs(sec.dockWindow.iconOffsetY) + 2 <= number.height
         x: parent.width / 2 + sec.dockWindow.iconOffsetX - (tight.x + tight.width / 2)
         y: parent.height / 2 + sec.dockWindow.iconOffsetY - (baselineOffset + tight.y + tight.height / 2)
-        textFormat: Text.PlainText
         text: Workspaces.spaceSlot(sec.ws)
         font.family: Look.fontFamily
-        font.pixelSize: sec.dockWindow.fit.font
-        font.bold: sec.active
-        color: sec.agentState === "waiting" || sec.urgent ? sec.ink.warning : sec.active ? sec.ink.accent : sec.ink.text
+        font.pixelSize: sec.dockWindow.labelSize
+        color: number.warning ? sec.ink.warning : font.bold ? sec.ink.accent : sec.ink.text
       }
+      Digit { id: regular; visible: !sec.active; font.bold: false }
+      Digit { id: bold; visible: sec.active; font.bold: true }
       // Its layout, on the line of the apps' marks.
       Loader {
         active: sec.layout !== ""
@@ -244,7 +297,7 @@ Item {
         sourceComponent: Image {
           width: parent.side
           height: width
-          source: sec.dock.theme.layoutMark(sec.layout, label.color, sec.standalone ? sec.ink.surface : sec.dock.theme.backdrop)
+          source: sec.dock.theme.layoutMark(sec.layout, number, sec.standalone ? sec.ink.surface : sec.dock.theme.backdrop)
           sourceSize: Qt.size(width * 2, height * 2)
           mipmap: true
         }
@@ -287,6 +340,22 @@ Item {
     }
   }
 
+  // A cell that just finished shrinking stays until finishDepartures.
+  function openRow() { return !content.clipped && row.opacity === 1 && !leaving.size ? row : null }
+  function iconAt(index) { return cells.itemAt(index)?.art }
+
+  // A neighboring terminal logo can extend into the glow.
+  function pulseIcon() {
+    if (!openRow()) return null
+    let target = null
+    for (let i = 0; i < cells.count; ++i) {
+      const icon = iconAt(i)
+      if (icon?.agent.agent) return null
+      if (icon?.lively && icon.urgency === "pulse") target = icon
+    }
+    return target
+  }
+
   // ---- its apps ---------------------------------------------------------------------
 
   Item {
@@ -299,30 +368,57 @@ Item {
     // frame, or the clip would lag behind the icons it pushes.
     property real progress: sec.collapsed ? 0 : 1
     readonly property real unfold: sec.dockWindow.animateFold ? progress : sec.collapsed ? 0 : 1
+    readonly property bool clipped: unfold < 1
     Behavior on progress {
-      enabled: sec.dockWindow.animateFold
+      enabled: sec.visible && sec.dockWindow.animateFold
       NumberAnimation { duration: sec.dock.duration(220); easing.type: Easing.OutCubic }
     }
     readonly property real length: Math.round(sec.stackWidth + (sec.rowWidth - sec.stackWidth) * unfold)
 
     DockRow {
       id: row
+      readonly property bool onTop: sec.dockWindow.hoverRow === row
+      // A zoom adds 7.5% on either side. Keep the entire row in
+      // paint order when a zoom or a terminal logo can cross a cell.
+      readonly property bool separate: {
+        if (!onTop || sec.dockWindow.cellSide * 2 < sec.dockWindow.iconSize * 0.075) return false
+        for (let i = 0; i < cells.count; ++i) {
+          if (sec.iconAt(i)?.agent.agent) return false
+        }
+        return true
+      }
       vertical: sec.vertical
       // Not the stack: it and its badge can hop above the dock.
       anchors.fill: parent
-      clip: content.unfold < 1
+      clip: content.clipped
+      // Qt still submits items outside the clip. Keep every cell in the
+      // grid, but omit draws beyond the last possible mark, glow or badge.
+      // Growing and leaving cells don't have a fixed stride yet.
+      // Three 10px bars, the 4px launch dot and three 3px gaps reach
+      // at most 22px from center. Allow another quarter cell for artwork.
+      readonly property int stride: sec.dockWindow.cellSize
+      readonly property real overhang: Math.max(22 - stride / 2, stride / 4)
+      // A one- or two-icon row never hides a whole cell behind its stack.
+      readonly property bool culling: keys.count > 2 && content.clipped && !sec.changing && !sec.leaving.size
+      readonly property int paintCount: culling ? Math.ceil((content.length + overhang) / stride) : keys.count
       // A click while it opens still goes to the stack.
-      enabled: content.unfold === 1
+      enabled: !content.clipped
       opacity: sec.collapsed ? 0 : 1
       visible: opacity > 0
-      Behavior on opacity { enabled: !sec.dockWindow.snapFit; NumberAnimation { duration: sec.dock.duration(180) } }
+      Behavior on opacity {
+        enabled: sec.visible && !sec.dockWindow.snapFit
+        NumberAnimation { duration: sec.dock.duration(180) }
+      }
       Repeater {
+        id: cells
         model: sec.showRow ? keys : 0
         delegate: Item {
           id: cell
+          readonly property alias art: icon
           required property string key
-          readonly property var known: sec.itemsByKey[key]
-          readonly property bool gone: !!sec.leaving[key]
+          required property int index
+          readonly property var known: sec.itemsByKey.get(key)
+          readonly property bool gone: sec.leaving.has(key)
           visible: gone || (!!known && known.index < sec.count)
           enabled: !gone
           // 0 to 1 as the app comes, back to 0 as it goes.
@@ -330,23 +426,39 @@ Item {
           readonly property real length: sec.dockWindow.cellSize * grow
           width: sec.vertical ? icon.width : length
           height: sec.vertical ? length : icon.height
-          opacity: grow
+          opacity: index < row.paintCount ? grow : 0
           NumberAnimation on grow {
             id: growth
             running: false
             duration: sec.dock.duration(220)
             easing.type: Easing.OutCubic
             onRunningChanged: sec.growing += running ? 1 : -1
-            onFinished: if (cell.gone) {
-              var key = cell.key
-              Qt.callLater(function() { if (sec) sec.depart(key) })
-            }
+            onFinished: if (cell.gone) Qt.callLater(sec.finishDepartures)
           }
           onGoneChanged: { growth.to = gone ? 0 : 1; growth.restart() }
           Component.onCompleted: if (sec.animateCells) { grow = 0; growth.to = 1; growth.restart() }
           Component.onDestruction: if (sec && growth.running) sec.growing--
+          // Leave untouched icons in the card. Keep each visited icon
+          // above it until the pointer leaves the row, including while
+          // the previous zoom or lift is reversing on the render thread.
+          Item {
+            id: overlay
+            property bool visited: false
+            readonly property bool tracking: row.onTop && icon.hovered
+            onTrackingChanged: if (tracking) visited = true
+            readonly property bool above: row.onTop && (!row.separate || visited)
+            onAboveChanged: if (!above) visited = false
+            parent: above ? sec.dockWindow.artLayer : cell
+            visible: above && cell.visible
+            x: above ? cell.x + icon.x : 0
+            y: above ? cell.y + icon.y : 0
+            width: icon.width
+            height: icon.height
+            z: cell.index
+          }
           AppIcon {
             id: icon
+            hoverParent: overlay.above ? overlay : null
             anchors.centerIn: parent
             scale: 0.6 + 0.4 * cell.grow
             dockWindow: sec.dockWindow
@@ -359,24 +471,23 @@ Item {
       }
     }
 
-    Lazy {
+    Loader {
       id: stack
-      wanted: sec.count > 0 && (sec.collapsed || content.unfold < 1)
-      file: Qt.resolvedUrl("IconStack.qml")
-      values: ({
-        dockWindow: sec.dockWindow,
-        items: Qt.binding(function() { return sec.items.slice(0, Math.min(sec.count, Fit.STACK_MAX)) }),
-        agentState: Qt.binding(function() { return sec.collapsed ? sec.agentState : "" }),
-        urgent: Qt.binding(function() { return sec.urgent && sec.dock.config.attention === "bounce" }),
-        enabled: Qt.binding(function() { return sec.collapsed || content.unfold < 1 })
-      })
-      opacity: sec.collapsed ? 1 : 0
-      visible: opacity > 0
-      Behavior on opacity { enabled: !sec.dockWindow.snapFit; NumberAnimation { duration: sec.dock.duration(180) } }
-      Connections {
-        target: stack.item
-        function onClicked() { sec.dock.goTo(sec.ws) }
+      // Keep the small stack when unfolding, too. It holds at most three icons.
+      active: sec.count > 0 && (sec.collapsed || content.clipped
+        || (sec.dock.config.collapse && (sec.count > 1 || sec.dock.config.collapseSingle)))
+      sourceComponent: IconStack {
+        dockWindow: sec.dockWindow
+        items: sec.items.slice(0, Math.min(sec.count, Fit.STACK_MAX))
+        agentState: sec.collapsed ? sec.agentState : ""
+        urgent: sec.urgent && sec.dock.config.attention === "bounce"
+        enabled: sec.collapsed || content.clipped
+        onClicked: sec.dock.goTo(sec.ws)
       }
+      // A single fade keeps the two pictures complementary, even when
+      // another switch reverses the fold before it finishes.
+      opacity: 1 - row.opacity
+      visible: opacity > 0
     }
   }
 }

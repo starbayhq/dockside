@@ -3,11 +3,13 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Wayland
 import qs.Commons
+import "folders"
 
 // The window for everything that opens from a dock: menus, workspace previews,
 // folders, the welcome card and the icon being dragged. It is made when one of
 // them is wanted and goes shortly after the last, so the dock's own window can
-// stay small.
+// stay small. Load each popup on demand with declarative bindings. Passing
+// Qt.binding values to setSource retains JS objects after each visit.
 PanelWindow {
   id: overlay
 
@@ -29,8 +31,27 @@ PanelWindow {
     right: dockWindow.position !== "left"
   }
   readonly property bool vertical: dockWindow.vertical
-  implicitWidth: vertical ? dockWindow.dockExtent + dockWindow.popupRoom : 0
-  implicitHeight: vertical ? 0 : dockWindow.dockExtent + dockWindow.popupRoom
+  // Size the surface before creating a popup. Headers and separators
+  // are shorter than a normal row. A submenu can need more rows.
+  readonly property int requestedRoom: {
+    const w = dockWindow
+    if (menus.overflowOpen || w.folderOpen || w.iconDragging || w.welcomeOpen) return w.popupRoom
+    if (w.menuOpen) {
+      const menu = vertical ? Look.menuMaxWidth
+        : menus.entries.length * Look.menuRowHeight + 2 * (Look.menuMargin + Border.top(Look.borderSpec))
+      return Math.min(w.popupRoom, menu + 2 * gap)
+    }
+    if (!w.previewOpen) return 0
+    const picture = vertical ? Math.ceil(w.previewWidth) : w.previewHeight
+    return Math.min(w.popupRoom, picture + 2 * (gap + w.previewPad))
+  }
+  // Keep the largest allocation until release so leaving a popup or
+  // folding a group under the pointer doesn't resize its surface.
+  property int reservedRoom: 0
+  onRequestedRoomChanged: if (requestedRoom > reservedRoom) reservedRoom = requestedRoom
+  readonly property int depth: dockWindow.dockExtent + Math.min(dockWindow.popupRoom, Math.max(reservedRoom, requestedRoom))
+  implicitWidth: vertical ? depth : 0
+  implicitHeight: vertical ? 0 : depth
   exclusionMode: ExclusionMode.Ignore
 
   // ---- where there is room ------------------------------------------------------
@@ -50,10 +71,6 @@ PanelWindow {
   readonly property real maxY: height - gap - inset("bottom", screen ? screen.height - height - screenY : 0)
   readonly property real roomWidth: Math.max(0, maxX - minX)
   readonly property real roomHeight: Math.max(0, maxY - minY)
-  readonly property var room: ({
-    maxWidth: Qt.binding(function() { return overlay.roomWidth }),
-    maxHeight: Qt.binding(function() { return overlay.roomHeight })
-  })
 
   // Next to the dock and centered on what opened it, or with the point `offset`
   // along the popup there. `center` stands in for the item's own.
@@ -65,10 +82,14 @@ PanelWindow {
       ? Qt.point(w.leading ? minX : maxX - popup.width, Math.max(minY, Math.min(maxY - popup.height, start)))
       : Qt.point(Math.max(minX, Math.min(maxX - popup.width, start)), w.leading ? minY : maxY - popup.height)
   }
-  function place(popup, compute) {
-    popup.x = Qt.binding(function() { return compute().x })
-    popup.y = Qt.binding(function() { return compute().y })
-  }
+
+  // The layer stays mapped for two seconds after the last popup closes.
+  // Clear its blur with the last frame so Hyprland doesn't keep blurring
+  // an empty surface while the next popup is trying to draw.
+  BackgroundEffect.blurRegion: dock.theme.blur && dockWindow.overlayWanted ? popupBlur : null
+  // Hyprland's ignore_alpha follows the actual artwork, including the
+  // moving folder fan, preview corners and dragged icons outside the mask.
+  Region { id: popupBlur; width: overlay.width; height: overlay.height }
 
   mask: Region {
     item: contextMenu.item
@@ -108,41 +129,43 @@ PanelWindow {
 
   // ---- a workspace's preview ----------------------------------------------------
 
-  Lazy {
+  Loader {
     id: preview
-    wanted: overlay.dockWindow.previewOpen
+    active: overlay.dockWindow.previewOpen
     z: 5
-    file: Qt.resolvedUrl("Preview.qml")
-    values: Object.assign({
-      dockWindow: overlay.dockWindow,
-      section: Qt.binding(function() { return overlay.dockWindow.previewSection })
-    }, overlay.room)
-    onLoaded: overlay.place(item, function() {
-      const section = preview.item ? preview.item.section : null, w = overlay.dockWindow
-      return section ? overlay.placement(preview.item, section, undefined, w.bodyStart + w.stripStart(section) + section.openLength / 2)
-        : Qt.point(0, 0)
-    })
+    sourceComponent: Preview {
+      id: picture
+      dockWindow: overlay.dockWindow
+      section: overlay.dockWindow.previewSection
+      maxWidth: overlay.roomWidth
+      maxHeight: overlay.roomHeight
+      readonly property point at: section ? overlay.placement(picture, section, undefined,
+        dockWindow.bodyStart + dockWindow.stripStart(section) + section.openLength / 2) : Qt.point(0, 0)
+      x: at.x
+      y: at.y
+    }
   }
 
   // ---- an open folder, and Quick Look beside it -----------------------------------
 
-  Lazy {
+  Loader {
     id: folder
     // It stays loaded between one folder and the next.
     property bool used: false
     readonly property bool open: overlay.dockWindow.folderOpen
     onOpenChanged: if (open) used = true
-    wanted: open || used
+    active: open || used
     z: 6
-    file: Qt.resolvedUrl("folders/FolderPopup.qml")
-    values: Object.assign({
-      dockWindow: overlay.dockWindow,
-      folderItem: Qt.binding(function() { return overlay.dockWindow.openFolderItem })
-    }, overlay.room)
-    onLoaded: overlay.place(item, function() {
-      const popup = folder.item
-      return popup ? overlay.placement(popup, popup.folderItem, overlay.vertical ? popup.height / 2 : popup.anchorX) : Qt.point(0, 0)
-    })
+    sourceComponent: FolderPopup {
+      id: popup
+      dockWindow: overlay.dockWindow
+      folderItem: overlay.dockWindow.openFolderItem
+      maxWidth: overlay.roomWidth
+      maxHeight: overlay.roomHeight
+      readonly property point at: overlay.placement(popup, folderItem, overlay.vertical ? height / 2 : anchorX)
+      x: at.x
+      y: at.y
+    }
   }
 
   // The side of the folder with the most room, or the one away from the dock
@@ -163,75 +186,89 @@ PanelWindow {
     }
     return sides.reduce(function(best, side) { return score(side) > score(best) ? side : best })
   }
-  Lazy {
+  Loader {
     id: quickLook
-    wanted: !!folder.item && folder.item.visible && !!folder.item.lookEntry
+    readonly property Item popup: folder.item
+    active: !!popup && popup.visible && !!popup.lookEntry
     z: 7
-    file: Qt.resolvedUrl("folders/QuickLook.qml")
-    values: ({
-      files: overlay.dock.files,
-      maxW: Qt.binding(function() { return overlay.lookRoom ? Math.min(900, overlay.lookRoom.width) : 0 }),
-      maxH: Qt.binding(function() { return overlay.lookRoom ? overlay.lookRoom.height : 0 }),
-      entry: Qt.binding(function() { return folder.item && folder.item.visible ? folder.item.lookEntry : null })
-    })
-    onLoaded: overlay.place(item, function() {
-      const f = folder.item, side = overlay.lookRoom, look = quickLook.item
-      if (!f || !side || !look) return Qt.point(0, 0)
-      const x = side.edge === "left" ? f.x - look.width - overlay.gap
-        : side.edge === "right" ? f.x + f.width + overlay.gap : f.x + f.anchorX - look.width / 2
-      const y = side.edge === "top" ? f.y - look.height - overlay.gap
-        : side.edge === "bottom" ? f.y + f.height + overlay.gap : f.y + (f.height - look.height) / 2
-      return Qt.point(Math.max(overlay.minX, Math.min(overlay.maxX - look.width, Math.round(x))),
-        Math.max(overlay.minY, Math.min(overlay.maxY - look.height, Math.round(y))))
-    })
+    sourceComponent: QuickLook {
+      files: overlay.dock.files
+      maxW: overlay.lookRoom ? Math.min(900, overlay.lookRoom.width) : 0
+      maxH: overlay.lookRoom ? overlay.lookRoom.height : 0
+      entry: quickLook.popup && quickLook.popup.visible ? quickLook.popup.lookEntry : null
+      readonly property point at: {
+        const f = quickLook.popup, side = overlay.lookRoom
+        if (!f || !side) return Qt.point(0, 0)
+        const left = side.edge === "left" ? f.x - width - overlay.gap
+          : side.edge === "right" ? f.x + f.width + overlay.gap : f.x + f.anchorX - width / 2
+        const top = side.edge === "top" ? f.y - height - overlay.gap
+          : side.edge === "bottom" ? f.y + f.height + overlay.gap : f.y + (f.height - height) / 2
+        return Qt.point(Math.max(overlay.minX, Math.min(overlay.maxX - width, Math.round(left))),
+          Math.max(overlay.minY, Math.min(overlay.maxY - height, Math.round(top))))
+      }
+      x: at.x
+      y: at.y
+    }
   }
 
   // ---- menus ----------------------------------------------------------------------
 
-  Lazy {
+  Loader {
     id: overflow
-    wanted: overlay.menus.overflowOpen
+    active: overlay.menus.overflowOpen
     focus: true
     z: 8
-    file: Qt.resolvedUrl("OverflowMenu.qml")
-    values: Object.assign({ dockWindow: overlay.dockWindow }, overlay.room)
-    onLoaded: overlay.place(item, function() {
-      const w = overlay.dockWindow, list = overflow.item
-      return list ? overlay.placement(list, w.overflowButton, w.lengthOf(list) - w.lengthOf(w.overflowButton) / 2) : Qt.point(0, 0)
-    })
+    sourceComponent: OverflowMenu {
+      id: list
+      dockWindow: overlay.dockWindow
+      maxWidth: overlay.roomWidth
+      maxHeight: overlay.roomHeight
+      readonly property point at: overlay.placement(list, dockWindow.overflowButton,
+        dockWindow.lengthOf(list) - dockWindow.lengthOf(dockWindow.overflowButton) / 2)
+      x: at.x
+      y: at.y
+    }
   }
 
-  Lazy {
+  Loader {
     id: contextMenu
-    wanted: overlay.menus.open && !overlay.menus.overflowOpen
+    active: overlay.menus.open && !overlay.menus.overflowOpen
     z: 8
-    file: Qt.resolvedUrl("ContextMenu.qml")
-    values: Object.assign({ dockWindow: overlay.dockWindow }, overlay.room)
-    onLoaded: overlay.place(item, function() {
-      return contextMenu.item ? overlay.placement(contextMenu.item, overlay.menus.anchor) : Qt.point(0, 0)
-    })
+    sourceComponent: ContextMenu {
+      id: menu
+      dockWindow: overlay.dockWindow
+      maxWidth: overlay.roomWidth
+      maxHeight: overlay.roomHeight
+      readonly property point at: overlay.placement(menu, overlay.menus.anchor)
+      x: at.x
+      y: at.y
+    }
     // The folder it opened over gets the keys back.
-    onWantedChanged: if (!wanted && folder.item && folder.item.visible) folder.forceActiveFocus()
+    onActiveChanged: if (!active && folder.item && folder.item.visible) folder.forceActiveFocus()
   }
 
   // ---- the welcome card -----------------------------------------------------------
 
-  Lazy {
+  Loader {
     id: welcome
-    wanted: overlay.dockWindow.welcomeOpen
+    active: overlay.dockWindow.welcomeOpen
     z: 9
-    file: Qt.resolvedUrl("Welcome.qml")
-    values: Object.assign({ dockWindow: overlay.dockWindow }, overlay.room)
-    onLoaded: {
-      const card = item, w = overlay.dockWindow, button = w.appsButton
-      overlay.place(card, function() {
-        return button.visible ? overlay.placement(card, button, Math.max(w.lengthOf(button) / 2, Math.round(24 * Style.fontScale)))
-          : overlay.placement(card, w.bodyItem, 0, w.bodyStart)
-      })
-      card.anchorOffset = Qt.binding(function() {
+    sourceComponent: Welcome {
+      id: card
+      dockWindow: overlay.dockWindow
+      maxWidth: overlay.roomWidth
+      maxHeight: overlay.roomHeight
+      readonly property var button: dockWindow.appsButton
+      readonly property point at: button.visible
+        ? overlay.placement(card, button, Math.max(dockWindow.lengthOf(button) / 2, Math.round(24 * Style.fontScale)))
+        : overlay.placement(card, dockWindow.bodyItem, 0, dockWindow.bodyStart)
+      x: at.x
+      y: at.y
+      anchorOffset: {
+        const w = dockWindow
         const target = w.startInset + (button.visible ? w.itemCenter(button) : w.bodyStart + w.fit.edge + w.cellSize / 2)
-        return target - (overlay.vertical ? card.y : card.x)
-      })
+        return target - (overlay.vertical ? y : x)
+      }
     }
   }
 }

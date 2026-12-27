@@ -89,60 +89,105 @@ function monitorBlock(blocks, name, activeWs) {
   return activeWs >= 1 ? spaceBlock(activeWs) : 0
 }
 
-// Workspaces that get a section, in number order: those with windows, the first
-// `base` (Omarchy's default ones), and the active one, unless nothing is open at
-// all and its number would stand alone. With a
-// place ({ block, monitor }) only the monitor's own block counts, and the
-// workspaces of an unplugged monitor visiting this one, as the bar lists them.
-function spaceIds(windows, activeWs, base, place) {
-  var ids = {}
+// A section for each workspace, with an item for each app running there, in
+// window order: { id, active, items: [{ key, windows }] }. Group the windows
+// while collecting workspace numbers. A visiting workspace can have a mix
+// of old and new output names while a display is being unplugged.
+function buildSections(windows, activeWs, base, place, previous) {
+  var ids = {}, byWs = Object.create(null)
   var start = place ? place.block * SLOTS : 0
   var own = function(id) { return !place || spaceBlock(id) === place.block }
-  for (var i = 1; i <= (base || 0); i++) ids[start + i] = true
-  windows.forEach(function(w) {
-    if (w.ws >= 1 && (own(w.ws) || (place.monitor && w.output === place.monitor))) ids[w.ws] = true
-  })
+  for (var slot = 1; slot <= (base || 0); slot++) ids[start + slot] = true
+  for (var i = 0; i < windows.length; i++) {
+    var w = windows[i], ws = w.ws
+    if (!(ws >= 1)) continue
+    if (!byWs[ws]) byWs[ws] = []
+    byWs[ws].push(w)
+    if (!ids[ws] && (own(ws) || (place.monitor && w.output === place.monitor))) ids[ws] = true
+  }
+  // The active number never stands alone on an otherwise empty display.
   if (activeWs >= 1 && Object.keys(ids).length) ids[activeWs] = true
-  return Object.keys(ids).map(Number).sort(function(a, b) {
+  var numbers = Object.keys(ids).map(Number).sort(function(a, b) {
     return own(a) === own(b) ? a - b : own(a) ? -1 : 1
-  })
-}
-
-// A section for each workspace, with an item for each app running there, in
-// window order: { id, active, items: [{ key, windows }] }. Pass the previous
-// result to keep the objects of everything that did not change, so QML
-// updates only the icons that did.
-function buildSections(windows, activeWs, base, place, previous) {
-  var byWs = Object.create(null)
-  windows.forEach(function(w) {
-    if (w.ws < 1) return
-    var here = byWs[w.ws] || (byWs[w.ws] = { keys: Object.create(null), items: [] })
-    var item = here.keys[w.key]
-    if (item) item.windows.push(w)
-    else here.items.push(here.keys[w.key] = { key: w.key, windows: [w] })
   })
   var old = Object.create(null)
   ;(previous || []).forEach(function(s) { old[s.id] = s })
-  var out = spaceIds(windows, activeWs, base, place).map(function(id) {
-    var before = old[id]
-    var section = { id: id, active: id === activeWs, items: byWs[id] ? byWs[id].items : [] }
-    if (!before) return section
-    section.items = reuse(before.items, section.items.map(function(item) {
-      var was = before.items.find(function(i) { return i.key === item.key })
-      return was && reuse(was.windows, item.windows) === was.windows ? was : item
-    }))
-    return before.active === section.active && before.items === section.items ? before : section
+  var out = numbers.map(function(id) {
+    var before = old[id], active = id === activeWs
+    var items = groupApps(byWs[id] || [], before && before.items)
+    return before && before.active === active && before.items === items ? before : { id: id, active: active, items: items }
   })
+  return previous ? reuse(previous, out) : out
+}
+
+// Opening or closing a window usually leaves every other workspace untouched.
+// The common case needs no new app objects. Interleaved windows of the same
+// app go through grouping below, which also preserves unchanged items.
+function sameWindows(windows, items) {
+  var n = 0
+  for (var i = 0; i < items.length; i++) {
+    var item = items[i], group = item.windows
+    for (var j = 0; j < group.length; j++) {
+      if (group[j] !== windows[n++] || group[j].key !== item.key) return false
+    }
+  }
+  return n === windows.length
+}
+
+function groupApps(windows, previous) {
+  if (previous && sameWindows(windows, previous)) return previous
+  var keys = new Map(), items = []
+  for (var i = 0; i < windows.length; i++) {
+    var w = windows[i], index = keys.get(w.key)
+    if (index !== undefined) items[index].windows.push(w)
+    else {
+      keys.set(w.key, items.length)
+      items.push({ key: w.key, windows: [w] })
+    }
+  }
+  if (!previous) return items
+  // Closing the first app shifts every other one. Look up their new
+  // positions in the same map instead of searching the old row for each.
+  for (var j = 0; j < previous.length; j++) {
+    var was = previous[j], at = keys.get(was.key)
+    if (at !== undefined && reuse(was.windows, items[at].windows) === was.windows) items[at] = was
+  }
+  return reuse(previous, items)
+}
+
+// Selecting a workspace only changes which number is active. A missing
+// number in this display's block is empty. Outside it, buildSections also
+// knows about windows moving between displays.
+function withActive(groups, activeWs, previous, block) {
+  if (!groups.length || activeWs < 1) return groups
+  var i = groups.findIndex(function(s) { return s.id === activeWs })
+  if (i < 0) {
+    if (spaceBlock(activeWs) !== block) return null
+    var at = 0, expanded = groups.slice()
+    while (at < groups.length && spaceBlock(groups[at].id) === block && groups[at].id < activeWs) at++
+    var empty = previous && previous[at]
+    expanded.splice(at, 0, empty && empty.id === activeWs && empty.active && !empty.items.length
+      ? empty : { id: activeWs, active: true, items: [] })
+    return previous ? reuse(previous, expanded) : expanded
+  }
+  var old = previous && previous[i], out = groups.slice()
+  var items = groups[i].items
+  out[i] = old && old.active && old.id === activeWs && old.items === items
+    ? old : { id: activeWs, active: true, items: items }
   return previous ? reuse(previous, out) : out
 }
 
 // The kept apps that have their place at the front. One that is open here shows
 // only with its windows, on its workspaces or among the minimized ones.
 function atFront(pins, sections, minimized) {
-  return pins.filter(function(key) {
-    function its(item) { return item.key === key }
-    return !minimized.some(its) && !sections.some(function(s) { return s.items.some(its) })
-  })
+  // Only the pins need indexing, even with hundreds of windows.
+  var remaining = new Set(pins)
+  for (var i = 0; i < minimized.length && remaining.size; i++) remaining.delete(minimized[i].key)
+  for (var j = 0; j < sections.length && remaining.size; j++) {
+    var items = sections[j].items
+    for (var k = 0; k < items.length && remaining.size; k++) remaining.delete(items[k].key)
+  }
+  return pins.filter(function(key) { return remaining.has(key) })
 }
 
 // What a row shows while some of it still shrinks away: the keys it had that are

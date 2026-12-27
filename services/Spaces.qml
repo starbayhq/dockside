@@ -31,8 +31,10 @@ Item {
 
   // Read as Omarchy's bar reads it: what was saved, else what Hyprland says.
   function layoutOf(id) {
+    var saved = spaces.saved[id] || spaces.saved["default"]
+    if (saved) return saved
     var ws = Hyprland.workspaces.values.find(function(w) { return w.id === Number(id) })
-    return spaces.saved[id] || spaces.saved["default"] || (ws && ws.lastIpcObject && ws.lastIpcObject.tiledLayout) || "dwindle"
+    return (ws && ws.lastIpcObject && ws.lastIpcObject.tiledLayout) || "dwindle"
   }
 
   Instantiator {

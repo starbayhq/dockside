@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { missing, shell } from "./shell.mjs"
 
@@ -11,6 +11,7 @@ const body = `property string dir: Quickshell.env("HOME") + "/Down loads # %"
   QtObject {
     id: files
     signal dirty(string dir)
+    signal thumbsReady(var keys)
     function thumbCommand(folder, entries) {
       var names = entries.filter(e => e.ext === "png").map(e => e.key)
       return names.length ? ["bash", "-c", 'for k; do echo "$k"; done', "x"].concat(names) : null
@@ -49,6 +50,7 @@ test("a stack keeps the first three, and a closed folder asks for nothing", { sk
   await s.until("listing.entries.length", 5)
   await s.run("root.limit = 3")
   assert.deepEqual(await s.run(names), ["1.txt", "2.txt", "3.txt"])
+  assert.deepEqual(await s.run(`[listing.previous, listing.data.find(w => w.reply !== undefined).reply]`), ["", ""])
   await s.run("root.limit = 0")
   await s.until("listing.entries.length", 0)
   // Opened again: the listing is asked for before anything is drawn.
@@ -59,14 +61,78 @@ test("a stack keeps the first three, and a closed folder asks for nothing", { sk
   await s.until("listing.result && listing.result.failed", true)
 })
 
-test("dropped files are copied in, also when the shell ends meanwhile, and a failure is told", { skip: missing }, async t => {
-  const s = await shell(t, `Loader { id: loader; active: true; sourceComponent: Services.Files {
+test("a delayed size check stays with the folder where the write began", { skip: missing }, async t => {
+  const s = await shell(t, body, ({ put }) => {
+    put("Down loads # %/first", "a")
+    put("Other/second", "b")
+    chmodSync(put("python3", '#!/bin/sh\necho "$*" >> "$HOME/scans"\nexec /usr/bin/python3 "$@"\n'), 0o755)
+  })
+  await s.until(names, ["first"])
+  s.put("Down loads # %/growing", "a")
+  await s.until(names, ["first", "growing"])
+  await s.run('root.dir = Quickshell.env("HOME") + "/Other"')
+  await s.until(names, ["second"])
+  await new Promise(done => setTimeout(done, 2200))
+  const runs = readFileSync(join(s.home, "scans"), "utf8").split("\n")
+  assert.equal(runs.filter(line => line.includes("/Other ")).length, 1)
+})
+
+const withFiles = `Loader { id: loader; active: true; sourceComponent: Services.Files {
     dock: QtObject {
       property var theme: ({ named: {}, css: c => "#123456", svg: s => s, backdrop: "#000000" })
       function t(key, a1) { return a1 ? key + " " + a1 : key }
     }
   } }
-  property alias files: loader.item`, ({ put }) => {
+  property alias files: loader.item`
+
+test("file drawings stay bounded even when every file has its own extension", { skip: missing }, async t => {
+  const s = await shell(t, withFiles)
+  assert.deepEqual(await s.run(`(() => {
+    for (let i = 0; i < 300; i++) files.kindIcon({ ext: String(i) })
+    return [files.drawn.size, files.drawn.has("popup file 0"), files.drawn.has("popup file 299")]
+  })()`), [256, false, true])
+})
+
+test("thumbnails follow the file across views and a disk eviction", { skip: missing }, async t => {
+  const s = await shell(t, withFiles + `
+    property string dir: Quickshell.env("HOME") + "/Pictures"
+    Services.FolderListing {
+      id: grid; files: root.files; path: root.dir; sort: "name"; limit: 120
+      property int misses: 0
+      onEntriesChanged: if (entries[0] && !entries[0].thumb) misses++
+    }
+    Services.FolderListing { id: stack; files: root.files; path: root.dir; sort: "modified"; limit: 3 }
+  `, ({ put }) => {
+    // A one-pixel PNG needs no resizing. Run the normal worker with a stand-in decoder.
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64")
+    utimesSync(put("Pictures/a.png", png), 100, 100)
+    put("Pictures/z.txt", "z")
+    chmodSync(put("vipsthumbnail", `#!/usr/bin/python3 -BIS
+import sys
+from pathlib import Path
+Path(sys.argv[-1].removesuffix("[strip]")).write_bytes(Path(sys.argv[1]).read_bytes())
+`), 0o700)
+  })
+  const ready = `grid.entries[0]?.thumb === "local" && stack.entries[1]?.thumb === "local" && files.fresh.size === 0
+    && [grid, stack].every(l => !l.data.some(w => w.activeRevision >= 0 || w.queued))`
+  await s.until(ready)
+  assert.deepEqual(await s.run("[grid.entries[0].name, stack.entries[1].name]"), ["a.png", "a.png"])
+  const [key, misses] = await s.run("[grid.entries[0].key, grid.misses]")
+  const path = join(s.home, ".cache/dockside/thumbs", key + ".png")
+  rmSync(path)
+  // The next scan is byte-for-byte identical to the first one, before the
+  // thumbnail existed. The other view can keep showing its picture.
+  await s.run("grid.refresh()")
+  await s.until(`grid.misses > ${misses} && stack.entries[1]?.thumb === 'local'`)
+  await s.until(ready)
+  assert.ok(existsSync(path))
+  await s.run(`files.thumbReady("f".repeat(32))`)
+  await s.until("files.fresh.size === 0")
+  assert.equal(await s.run(ready), true)
+})
+
+test("dropped files are copied in, also when the shell ends meanwhile, and a failure is told", { skip: missing }, async t => {
+  const s = await shell(t, withFiles, ({ put }) => {
     put("one file", "1"); put("two", "2"); put("into/two", "old")
     chmodSync(put("omarchy-notification-send", '#!/bin/sh\necho "$1" >> "$HOME/said"\n'), 0o755)
   })

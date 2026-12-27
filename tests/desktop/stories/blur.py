@@ -14,9 +14,23 @@ def set(enabled): config("{ decoration = { blur = { enabled = %s, size = 9, pass
 
 set("false"); until(blur, mine); window("foot", 1); before = everything()
 start(); until(blur, glass); assert all(everything()) and everything() != before
+# The surface stays available between popups. Only its content needs blur.
+def overlay_blur():
+    return run("""(() => {
+        const w = windows().find(w => named(w) === "Overlay")
+        if (!w) return null
+        const region = w.BackgroundEffect.blurRegion
+        return !!region && region.width === w.width && region.height === w.height
+    })()""")
+open_menu(app("foot")); until(overlay_blur)
+key("Escape"); until(menu, False); until(overlay_blur, False)
+away(); open_menu(app("foot")); until(overlay_blur)
+key("Escape"); until(overlay_blur, False); away()
 # Its own look changes: still the same. Without blur: as it was.
 run("dock.setOption('opacity', 80)"); sleep(.4); assert blur() == glass
 run("dock.setOption('blur', false)"); until(blur, mine); assert everything() == before
+open_menu(app("foot")); assert overlay_blur() is False
+key("Escape"); until(menu, False); away()
 run("dock.setOption('blur', true)"); until(blur, glass)
 # Changed by the user in between: that stays.
 config("{ decoration = { blur = { size = 7 } } }"); run("dock.setOption('blur', false)"); sleep(.4); assert blur() == [True, 7, 2]

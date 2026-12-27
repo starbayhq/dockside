@@ -12,6 +12,10 @@ QtObject {
 
   function px(v) { return Style.space(v) }
 
+  // The overlay reserves enough space before the menu's rows are built.
+  readonly property int menuMaxWidth: px(400)
+  readonly property int menuRowHeight: px(34)
+  readonly property int menuMargin: px(6)
   readonly property string fontFamily: Style.font.menuFamily
   readonly property color background: Commons.Color.menu.background
   readonly property color opaque: Util.alpha(look.background, 1)

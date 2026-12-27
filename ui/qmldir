@@ -18,7 +18,9 @@ IconStack 1.0 IconStack.qml
 KeyedModel 1.0 KeyedModel.qml
 KeyHint 1.0 KeyHint.qml
 Label 1.0 Label.qml
+LaunchDot 1.0 LaunchDot.qml
 Lazy 1.0 Lazy.qml
+LiftLayer 1.0 LiftLayer.qml
 Logo 1.0 Logo.qml
 singleton Look 1.0 Look.qml
 Menus 1.0 Menus.qml

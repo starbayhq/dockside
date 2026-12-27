@@ -11,6 +11,7 @@ import time
 MAX_SCAN = 20_000             # Includes hidden entries and failed stats.
 MAX_BYTES = 128 * 1024        # ASCII JSON, including escaped control characters.
 SCAN_SECONDS = 0.8            # The caller also sets a hard timeout for stalled I/O.
+DATE_BATCH = 512             # Extra candidates before discarding older stat records.
 
 _S_ISDIR = _stat.S_ISDIR
 _S_ISREG = _stat.S_ISREG
@@ -211,6 +212,26 @@ def _top_by_name(names, indices, limit, xcache):
     return [indices[pos] for pos in order[:limit]]
 
 
+def _trim_dates(rows, limit):
+    """Keep the newest entries. Negated timestamps put the newest first."""
+    rows.sort(key=_ITEM0)
+    cut = rows[limit - 1][0]
+    # Only ties crossing the cut need a name comparison during the scan.
+    # Even a whole directory with one timestamp stays bounded.
+    if rows[limit][0] == cut:
+        start, end = limit - 1, limit + 1
+        while start and rows[start - 1][0] == cut:
+            start -= 1
+        while end < len(rows) and rows[end][0] == cut:
+            end += 1
+        names = [row[1].name for row in rows[start:end]]
+        selected = _top_by_name(names, None, limit - start, _make_xcache(_collate_xfrm()))
+        rows[start:] = [rows[start + i] for i in selected]
+    else:
+        del rows[limit:]
+    return cut
+
+
 def listing(folder, sort, limit, _encoded=None):
     result = dict(count=0, failed=False, partial=False, items=[])
     if not folder.startswith("/"):
@@ -223,6 +244,7 @@ def listing(folder, sort, limit, _encoded=None):
     by_date = sort not in ("name", "kind")
     created = _birth_time() if sort == "created" else None
     rows = []
+    cutoff = None
     links = {} if not by_date else None
     names = []
     kinds = [] if sort == "kind" else None
@@ -256,7 +278,12 @@ def listing(folder, sort, limit, _encoded=None):
                     ts = (-st.st_mtime_ns if sort == "modified"
                           else -created(entry.path, st) if sort == "created"
                           else -(st.st_ctime_ns or st.st_mtime_ns))
-                    rows.append((ts, entry, link, st))
+                    # Later entries can only improve the cutoff. Equal dates
+                    # still compete on their names, and all entries count.
+                    if cutoff is None or ts <= cutoff:
+                        rows.append((ts, entry, link, st))
+                        if len(rows) >= limit + DATE_BATCH:
+                            cutoff = _trim_dates(rows, limit)
                 else:
                     rows.append(entry)
                     if link:
@@ -277,20 +304,14 @@ def listing(folder, sort, limit, _encoded=None):
         return result
 
     if by_date:
-        rows.sort(key=_ITEM0)
-        end = min(limit, count)
-        if end < count:
-            cut = rows[end - 1][0]
-            while end < count and rows[end][0] == cut:
-                end += 1
-        head = rows[:end]
-        if end > 1 and any(head[i][0] == head[i - 1][0] for i in range(1, end)):
+        if len(rows) > limit:
+            _trim_dates(rows, limit)
+        else:
+            rows.sort(key=_ITEM0)
+        if any(a[0] == b[0] for a, b in zip(rows, rows[1:])):
             xcache = _make_xcache(_collate_xfrm())
-            uni = None
-            if any(not r[1].name.isascii() for r in head):
-                import unicodedata as uni
-            head.sort(key=lambda r: (r[0], _natural_key(r[1].name, xcache, uni)))
-        top = [(r[1], r[2], r[3]) for r in head[:limit]]
+            rows.sort(key=lambda r: (r[0], _natural_key(r[1].name, xcache)))
+        top = [(r[1], r[2], r[3]) for r in rows]
     elif kinds is not None:
         xcache = _make_xcache(_collate_xfrm())
         if xcache is None:

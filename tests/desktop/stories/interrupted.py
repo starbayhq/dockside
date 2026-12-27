@@ -23,6 +23,13 @@ def opened(): return run("dock.dockWindows[0].folderOpen")
 click(spot("FolderIcon")); until(opened); point(text("b.txt")); sleep(.3); pointer.button(1)
 os.rename(HOME + "/Downloads/b.txt", HOME + "/Downloads/z.txt"); text("z.txt"); sleep(.2); pointer.button(0)
 sleep(.4); assert asked() == [] and opened()
+# A replacement at exactly the same position and path must not take the press either.
+def version(): return run("dock.dockWindows[0].openFolderItem.entries.find(e => e.name === 'a.txt').key")
+before = version()
+point(text("a.txt")); sleep(.2); pointer.button(1)
+os.replace(put("replacement", "same!\n"), HOME + "/Downloads/a.txt")
+until(lambda: version() != before); pointer.button(0)
+sleep(.3); assert asked() == [] and opened()
 click(text("a.txt")); until(asked, [f"xdg-open {HOME}/Downloads/a.txt"]); until(opened, False)
 
 # The folder changes while a file is dragged out of it, onto another folder: the drag goes on, and the dock after it.
@@ -47,3 +54,10 @@ until(there, ["one", "two"]); sleep(.3); assert asked() == [] and there() == ["o
 run("dock.addFolder('~/Downloads')"); until(lambda: run("dock.files !== null"))
 copy("three"); os.remove(HOME + "/other/three"); run("dock.editFolder(0, null)")
 until(asked, ["omarchy-notification-send Some files could not be copied."]); assert there() == ["one", "two"]
+
+# The dragged folder leaves the settings and another takes the same slot.
+run("dock.addFolder('~/Downloads')"); until(lambda: shows("FolderIcon")); sleep(.4)
+drag(spot("FolderIcon"), (480, 200), drop=False); until(dragging)
+run("dock.settings.change({ folders: [{ path: '~/Into' }] })")
+pointer.button(0); until(dragging, False)
+assert run("dock.config.folders.map(f => f.path)") == ["~/Into"]

@@ -67,6 +67,28 @@ test("Omarchy terminal commands use the basename and exact app-id flags take pri
   assert.equal(resolver([nvim, { ...nvim, id: "Vim" }])("org.omarchy.nvim"), "org.omarchy.nvim")
 })
 
+test("kept Terminal and Browser claim their launched windows unless an app has its own pin", () => {
+  const foot = { id: "foot", categories: ["System", "TerminalEmulator"] }
+  const web = { id: "web", categories: ["Network", "WebBrowser"] }
+  const editor = { id: "editor", categories: ["TextEditor"] }
+  const desktop = {
+    applications: { values: [foot, web, editor] },
+    heuristicLookup: id => id === "foot-client" ? foot : null,
+    byId: key => [foot, web, editor].find(e => e.id === key)
+  }
+  const resolve = Apps.create(desktop)
+  const pins = ["omarchy-terminal", "omarchy-browser"]
+  const key = Apps.withPins(desktop, resolve, pins)
+  assert.equal(key("foot-client"), "omarchy-terminal")
+  assert.equal(key("web"), "omarchy-browser")
+  for (const id of ["editor", "missing", "omarchy-terminal", "omarchy-browser"]) assert.equal(key(id), id)
+  const separate = Apps.withPins(desktop, resolve, [...pins, "foot", "web"])
+  assert.equal(separate("foot-client"), "foot")
+  assert.equal(separate("web"), "web")
+  assert.equal(Apps.withPins(desktop, resolve, ["omarchy-browser"])("foot-client"), "foot")
+  assert.equal(Apps.withPins(desktop, resolve, ["foot"]), resolve)
+})
+
 test("Steam shortcuts match the full game number from a launch argument, id or icon", () => {
   const key = resolver([
     { id: "Portal", command: ["steam", "steam://rungameid/400"], icon: "steam_icon_99" },

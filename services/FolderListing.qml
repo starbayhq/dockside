@@ -51,12 +51,30 @@ Item {
   Connections {
     target: listing.limit ? listing.files : null
     function onDirty(dir) { if (dir === listing.directory) listing.noticed() }
+    function onThumbsReady(keys) {
+      const entries = listing.entries
+      let next
+      for (let i = 0; i < entries.length; ++i) {
+        const entry = entries[i]
+        if (entry.thumb || !keys.has(entry.key)) continue
+        if (!next) next = entries.slice()
+        next[i] = Object.assign({}, entry, { thumb: "local" })
+      }
+      if (!next) return
+      // The last scan lacked these pictures. If they are evicted, the same
+      // scan text must be able to request them again.
+      listing.previous = ""
+      listing.result = Object.assign({}, listing.result, { items: next })
+    }
   }
   // Not restarted by every change: a busy folder has to get there too.
   function noticed() { if (!soon.running) soon.start() }
   Timer { id: soon; interval: 250; onTriggered: listing.refresh() }
   Timer { id: again; interval: 2000; onTriggered: listing.refresh() }
 
+  // A pending second look belongs to the old directory, even when another
+  // one has already been opened in this reader.
+  onDirectoryChanged: again.stop()
   onSourceChanged: reset()
   onLimitChanged: {
     previous = ""
@@ -66,6 +84,7 @@ Item {
       thumbs.submit(files.thumbCommand(path, entries), request())
       if (scan.activeRevision !== -1 || scan.queued) refresh()
     } else if (limit === 0) {
+      again.stop()
       reset()
     } else {
       thumbs.submit(null)
@@ -76,9 +95,18 @@ Item {
 
   Worker {
     id: scan
-    stdout: StdioCollector { id: output }
+    // list-folder.py sends one JSON line. Consume it on exit so a closed
+    // stack doesn't keep a second copy of the full listing in stdout.
+    property string reply: ""
+    onRevisionChanged: reply = ""
+    stdout: SplitParser {
+      onRead: function(line) {
+        if (scan.current) scan.reply = scan.reply ? "invalid" : line
+      }
+    }
     onDone: function(ok) {
-      var text = ok ? output.text : ""
+      var text = ok ? reply : ""
+      reply = ""
       if (text && listing.previous === text) return
       listing.previous = text
       var result = Folders.parseListing(text, listing.path, listing.limit)

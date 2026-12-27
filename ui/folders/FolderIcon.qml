@@ -15,10 +15,13 @@ Item {
   readonly property var folder: modelData
   readonly property var dock: dockWindow.dock
   readonly property string path: dock.files.expandPath(folder.path)
+  readonly property bool fits: index < dockWindow.visibleFolders
+  visible: fits
 
-  readonly property alias listing: files.result
-  readonly property alias entries: files.entries
-  readonly property bool stack: folder.display === "stack" && entries.length > 0
+  readonly property var listing: reader.item ? reader.item.result : null
+  readonly property var entries: listing ? listing.items : []
+  readonly property bool stacked: fits && folder.display === "stack"
+  readonly property bool stack: stacked && entries.length > 0
 
   width: dockWindow.cellWidth
   height: dockWindow.cellHeight
@@ -27,20 +30,32 @@ Item {
   // Files are over it, to be copied into it.
   readonly property bool dropOver: dockWindow.fileDrop.target === icon
   readonly property bool hovered: mouse.containsMouse && !dockWindow.dragging
-  onHoveredChanged: dockWindow.hoverIcon(hovered && !open ? icon : null, folder.name)
+  onHoveredChanged: if (hovered && !open) dockWindow.hoverIcon(icon, folder.name); else dockWindow.leaveIcon(icon)
 
   // The folder below this one that the popup shows. It has a listing of its own.
   property string nestedPath: ""
-  onOpenChanged: if (!open) nestedPath = ""
-
-  FolderListing {
-    id: files
-    files: icon.dock.files
-    path: icon.path
-    sort: icon.folder.sort
-    limit: icon.open && !icon.nestedPath ? Folders.SHOWN_MAX : icon.folder.display === "stack" ? 3 : 0
+  // Start the scan before the popup is built. A closed plain folder or
+  // an overflow item needs neither workers nor the previous scan's buffers.
+  property bool opening: false
+  function openNow() {
+    opening = true
+    if (reader.item) reader.item.openNow()
   }
-  function openNow() { files.openNow() }
+  onOpenChanged: {
+    opening = false
+    if (!open) nestedPath = ""
+  }
+  Loader {
+    id: reader
+    readonly property bool full: (icon.opening || icon.open) && !icon.nestedPath
+    active: full || icon.stacked
+    sourceComponent: FolderListing {
+      files: icon.dock.files
+      path: icon.path
+      sort: icon.folder.sort
+      limit: reader.full ? Folders.SHOWN_MAX : 3
+    }
+  }
 
   DockArt {
     dockWindow: icon.dockWindow
@@ -52,7 +67,7 @@ Item {
       pixels: icon.dockWindow.pixels
       anchors.fill: parent
       visible: !icon.stack
-      source: icon.stack ? "" : icon.dock.files.folderIcon(icon.folder.icon)
+      source: icon.fits && !icon.stack ? icon.dock.files.folderIcon(icon.folder.icon) : ""
     }
 
     // The newest on top, each turned a little. Even at its largest tilt the fan

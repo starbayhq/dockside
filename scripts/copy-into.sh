@@ -48,6 +48,12 @@ for src in "$@"; do
   [[ ${src%/*}/ -ef $dest ]] && continue
   name=${src##*/}
   [[ $name && $name != . && $name != .. ]] || exit 1
+  # cp can traverse most of a large tree before it encounters its own
+  # staging directory. Reject the drop up front, including through aliases.
+  if [[ ! -L $src && -d $src ]]; then
+    relative=$(realpath -e --relative-base="$src" -- "$dest")
+    [[ $relative == /* ]] || exit 1
+  fi
   cp -rT -- "$src" "$stage/item"
   [[ $dest -ef $requested && ( -e $stage/item || -L $stage/item ) ]] || exit 1
 

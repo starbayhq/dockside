@@ -41,6 +41,88 @@ test("a line only stands between two things that are there", () => {
   assert.equal(width({ folders: 1, sections: [group("1", 1)] }), 10 + 18 + 4 + 46 + 4 + 1 + 4 + 46)
 })
 
+test("opening a different workspace keeps the unchanged rows and number list", () => {
+  function layout(active) {
+    return input(2000, { sections: ["1", "2", "3"].map(key =>
+      group(key, 4, { active: active === key, folded: active !== key })) })
+  }
+  const first = Fit.plan(layout("1"))
+  const second = Fit.plan(layout("2"), first)
+  assert.equal(second.ids, first.ids)
+  assert.equal(second.rows["3"], first.rows["3"])
+  assert.equal(second.rows.minimized, first.rows.minimized)
+  assert.equal(first.rows["1"].folded, false)
+  assert.equal(second.rows["1"].folded, true)
+  assert.equal(second.rows["2"].folded, false)
+  const narrow = Fit.plan({ ...layout("2"), available: 40 }, second)
+  assert.notEqual(narrow.ids, second.ids)
+  assert.deepEqual(first.ids, ["1", "2", "3"])
+})
+
+test("refitting skips metadata changes and matches a full solve across workspace switches", () => {
+  function layout(available, active, collapse) {
+    return input(available, { sections: [1, 6, 3].map((count, i) =>
+      group(String(i + 1), count, { active: i === active, folded: collapse && i !== active })) })
+  }
+  for (const available of [90, 210, 290, 430, 2000]) {
+    for (const collapse of [true, false]) {
+      let before = layout(available, 0, collapse)
+      let prev = Fit.plan(before)
+      assert.equal(Fit.refit(layout(available, 0, collapse), before, prev), prev)
+      for (const active of [1, 2, 0]) {
+        const next = layout(available, active, collapse)
+        const expected = Fit.plan(next, prev)
+        const folded = prev.rows["1"].folded
+        const plan = Fit.refit(next, before, prev)
+        assert.deepEqual(plan, expected)
+        if (available === 2000 && !collapse) assert.equal(plan, prev)
+        if (available === 2000) assert.equal(plan.ids, prev.ids)
+        assert.equal(prev.rows["1"].folded, folded)
+        before = next
+        prev = plan
+      }
+    }
+  }
+})
+
+test("refitting accounts for theme, orientation, window and hover changes", () => {
+  const before = input(2000)
+  const prev = Fit.plan(before)
+  for (const changes of [
+    { available: 160 }, { vertical: true }, { size: 48 }, { scale: 1.5 }, { md: 8 }, { side: 4 },
+    { sm: 3 }, { xs: 1 }, { button: true }, { pins: 2 }, { folders: 1 },
+    { minimized: Windows.minimizedGroup(3, -1) }, { sections: [group("1", 3)] },
+    { sections: before.sections.slice().reverse() }, { sections: [group("1", 8), group("2", 3)] },
+    { sections: [group("1", 4, { digits: 1.6 }), group("2", 3)] }
+  ]) {
+    const i = input(2000, changes)
+    assert.deepEqual(Fit.refit(i, before, prev), Fit.plan(i, prev))
+  }
+  const crowded = input(120)
+  const narrow = Fit.plan(crowded)
+  const hover = { ...crowded, hot: "2" }
+  assert.deepEqual(Fit.refit(hover, crowded, narrow), Fit.plan(hover, narrow))
+})
+
+test("adding or removing icons measures only changed rows until space runs out", () => {
+  for (const available of [130, 315, 2000]) {
+    let before = input(available), prev = Fit.plan(before)
+    for (const count of [0, 1, 2, 4, 5, 1, 0]) {
+      const next = input(available, { sections: [group("1", 4, { active: true }), group("2", count, { folded: count > 1 })] })
+      const expected = Fit.plan(next, prev)
+      const plan = Fit.refit(next, before, prev)
+      assert.deepEqual(plan, expected)
+      if (available === 2000) {
+        assert.equal(plan.rows["1"], prev.rows["1"])
+        assert.equal(plan.ids, prev.ids)
+        assert.equal(prev.rows["2"].count, before.sections[1].count)
+      }
+      before = next
+      prev = plan
+    }
+  }
+})
+
 function densityInput(density, options = {}) {
   const i = input(2000, options)
   const spacing = Fit.spacing(density, i.sm, i.md)

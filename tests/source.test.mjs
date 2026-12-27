@@ -47,7 +47,12 @@ test("every file of the plugin is used", () => {
   const all = [...code.map(([, src]) => src), source("manifest.json"), source("docs/agent-badges.md")].join("\n")
   for (const file of [...qml, ...inside("core"), ...inside("scripts"), ...inside("hooks")]) {
     const name = file.split("/").at(-1)
-    assert.ok(new RegExp(name.endsWith(".qml") ? `\\b${name.slice(0, -4)}\\b\\s*\\{|${name}` : name.replace(".", "\\.")).test(all), file)
+    // A singleton is used through its members. Don't mistake QuickLook.qml
+    // for a reference to Look.qml when a popup is loaded by filename.
+    if (new RegExp(`\\b${name.replaceAll(".", "\\.")}\\b`).test(all)) continue
+    assert.ok(name.endsWith(".qml"), file)
+    const usage = /^pragma Singleton$/m.test(source(file)) ? "\\." : "\\{"
+    assert.match(all, new RegExp(`\\b${name.slice(0, -4)}\\s*${usage}`), file)
   }
 })
 

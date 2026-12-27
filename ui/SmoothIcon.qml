@@ -17,7 +17,11 @@ Item {
   property bool frontA: true
   // Keep the faint shadow of enlarged artwork out of the indicator row.
   readonly property var frontFit: frontA ? imgA.fit : imgB.fit
-  clip: !!frontFit && frontFit.scale + 2 * Math.max(Math.abs(frontFit.dx), Math.abs(frontFit.dy)) > 1
+  // A stack can share a full-size icon's fit, but its smaller picture
+  // samples a wider area. Keep the clip unless this exact size was checked.
+  clip: !!frontFit && frontFit.overflows && !(frontFit.clearSize === width * 2
+    && width === height && sourceSize.width === width * 2 && sourceSize.height === height * 2
+    && pixels.pixelScale >= 2)
 
   function commit(isA) {
     var img = isA ? imgA : imgB
@@ -39,7 +43,11 @@ Item {
     var front = frontA ? imgA : imgB
     var backIsA = !frontA
     var back = backIsA ? imgA : imgB
-    if (String(front.source) === s && front.status === Image.Ready) return
+    if (String(front.source) === s && front.status === Image.Ready) {
+      // Back to the displayed icon while its replacement was loading.
+      if (String(back.source) !== s) back.source = ""
+      return
+    }
     if (String(back.source) === s && back.status === Image.Ready) {
       commit(backIsA)
       return

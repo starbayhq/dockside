@@ -58,7 +58,7 @@ Item {
   // How long an animation meant to take ms runs, by the dock's own setting.
   function duration(ms) { return Config.motionDuration(root.config.motion, ms, Style.reduceMotion) }
   // Bouncing, pulsing and spinning keep their tempo and only stop.
-  readonly property bool animates: displayAwake && duration(100) > 0
+  readonly property bool animates: displayAwake && !sessionLocked && duration(100) > 0
 
   Strings { id: strings }
   function t(key, a1, a2) { return strings.t(key, a1, a2) }
@@ -69,6 +69,7 @@ Item {
   // The shell may not tell a plugin about the lock. What Hyprland last said can
   // rule a capture out, never allow one.
   readonly property bool sessionLocked: !!(shell && shell.sessionLocked) || Hyprland.monitors.values.some(Previews.monitorLocked)
+  onSessionLockedChanged: if (sessionLocked) settingsOpen = false
   // At least one real display is on.
   readonly property bool displayAwake: {
     var monitors = Hyprland.monitors.values
@@ -96,10 +97,18 @@ Item {
 
   // ---- apps and windows -----------------------------------------------------
 
-  Apps { id: apps }
+  Apps {
+    id: apps
+    pins: root.pins
+    windows: root.windows
+    interrupted: root.sessionLocked || !!root.bar?.activePopout
+  }
   function entry(key) { return apps.entry(key) }
   function nameFor(key) { return apps.name(key) }
   function launch(key) { apps.launch(key) }
+  function trackLaunch(key) { apps.trackLaunch(key) }
+  readonly property bool launching: apps.launches.length > 0
+  function isLaunching(key) { return apps.launches.some(function(l) { return l.key === key }) }
 
   readonly property alias icons: icons
   Icons { id: icons; set: root.config.iconSet; ready: settings.loaded }
@@ -109,14 +118,17 @@ Item {
     id: tracker
     keyFor: apps.keyFor
     watchPlaces: root.config.autohide === "smart"
+    dockShown: root.dockShown
     awake: root.displayAwake && !root.sessionLocked
     onActed: root.acted()
   }
   signal acted()
   readonly property alias windows: tracker.windows
+  readonly property alias focusedWindow: tracker.focusedWindow
   readonly property alias minimizedWindows: tracker.minimized
   readonly property alias mappedWindows: tracker.mapped
   readonly property alias places: tracker.places
+  readonly property alias placingWindows: tracker.placingWindows
   readonly property alias activeWs: tracker.activeWs
   readonly property alias urgent: tracker.urgent
   function withPlace(w) { return tracker.withPlace(w) }
@@ -136,9 +148,13 @@ Item {
   // back when it is installed again.
   readonly property var pins: config.pins.filter(function(key) { return !apps.missing(key) }).slice(0, Config.PINS_MAX)
   function pinned(key) { return config.pins.includes(key) }
-  function togglePin(key) {
+  function pinBefore(key, before) {
     if (!root.pinned(key) && root.pins.length >= Config.PINS_MAX) { root.notify(root.t("pins.full", Config.PINS_MAX)); return }
-    settings.change({ pins: root.pinned(key) ? Config.movePin(config.pins, key, -1) : config.pins.concat([key]) })
+    settings.change({ pins: Config.pinBefore(config.pins, key, before) })
+  }
+  function togglePin(key) {
+    if (root.pinned(key)) settings.change({ pins: Config.movePin(config.pins, key, -1) })
+    else root.pinBefore(key)
   }
   // To the place of another one.
   function movePin(key, other) {
@@ -151,7 +167,7 @@ Item {
     var windows = root.windows.filter(its), minimized = root.minimizedWindows.filter(its)
     if (windows.length) root.activate({ windows: windows })
     else if (minimized.length) tracker.restore(minimized[minimized.length - 1], ws)
-    else apps.launch(key)
+    else root.launch(key)
   }
 
   // ---- workspaces -----------------------------------------------------------
@@ -160,12 +176,15 @@ Item {
   Spaces {
     id: spaces
     settleTime: root.duration(180)
-    layoutIds: {
-      if (!root.config.layoutIcons) return []
+    // A focus change replaces two sections but keeps the same layout files.
+    // Only give the file watchers a new model when the set of IDs changes.
+    readonly property string layoutKey: {
+      if (!root.config.layoutIcons) return ""
       var ids = {}
-      root.dockWindows.forEach(function(w) { if (w) w.sections.forEach(function(s) { ids[s.id] = true }) })
-      return Object.keys(ids)
+      root.dockWindows.forEach(function(w) { if (w) w.layoutRows.forEach(function(s) { ids[s.id] = true }) })
+      return Object.keys(ids).join(",")
     }
+    layoutIds: layoutKey ? layoutKey.split(",") : []
     onFinished: function(path) { if (!path.length) root.notify(root.t("workspace.moveFailed")) }
   }
   function sectionsFor(block, output, active, previous) {
@@ -214,7 +233,8 @@ Item {
 
   // ---- launcher, menu and settings --------------------------------------------
 
-  Launcher { id: launcher; omarchyPath: root.omarchyPath }
+  Launcher { id: launcher; dock: root; omarchyPath: root.omarchyPath }
+  readonly property alias gridOpen: launcher.gridOpen
   function openApps() {
     if (root.config.menuButton === "grid") launcher.toggle()
     else launcher.openMenu()
@@ -256,8 +276,10 @@ Item {
     target: "dockside"
     function apps(): void { launcher.toggle() }
     function minimize(): void { tracker.minimizeFocused() }
-    function settings(): void { root.settingsOpen = !root.settingsOpen }
-    function settingsPage(page: string): void { root.settingsPage = page; root.settingsOpen = true }
+    function settings(): void { if (!root.sessionLocked) root.settingsOpen = !root.settingsOpen }
+    function settingsPage(page: string): void {
+      if (!root.sessionLocked) { root.settingsPage = page; root.settingsOpen = true }
+    }
     // hooks/agent-hook: agent <session> <working|waiting|done|end> <pid,pid,...>
     function agent(session: string, state: string, pids: string): void {
       if (agents.item) agents.item.reportAgent(session, state, pids)

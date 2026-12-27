@@ -216,11 +216,10 @@ function workspacePill(fill, wallpaper) {
 
 // Snap a 1 px logical divider to an exact device-pixel column centered on its
 // slot so fractional scales never draw neighboring dividers at uneven widths.
-function hairline(globalX, scale) {
-  var s = typeof scale === "number" && isFinite(scale) && scale > 0 ? scale : 1
-  var x = typeof globalX === "number" && isFinite(globalX) ? globalX : 0
-  var phys = Math.max(1, Math.round(s))
-  var width = phys / s
-  var snapped = Math.round((x + (1 - width) / 2) * s) / s
-  return { offset: snapped - x, width: width }
+function hairlineWidth(scale) {
+  return Math.max(1, Math.round(scale)) / scale
+}
+
+function hairlineOffset(x, scale, width) {
+  return Math.round((x + (1 - width) / 2) * scale) / scale - x
 }

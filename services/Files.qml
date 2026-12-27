@@ -59,14 +59,17 @@ Item {
   }
   readonly property var iconPalette: Colors.dockIconPalette(files.basePalette, files.theme.backdrop)
 
-  // Each drawing once per theme.
+  // Keep room for two full popups. Every file can have a different extension.
   property var drawn: new Map()
   onPopupPaletteChanged: drawn = new Map()
   onDockPaletteChanged: drawn = new Map()
   onIconPaletteChanged: drawn = new Map()
   function draw(key, make) {
     var known = files.drawn
-    if (!known.has(key)) known.set(key, files.theme.svg(make()))
+    if (!known.has(key)) {
+      if (known.size >= 256) known.delete(known.keys().next().value)
+      known.set(key, files.theme.svg(make()))
+    }
     return known.get(key)
   }
 
@@ -86,24 +89,20 @@ Item {
 
   // ---- thumbnails -------------------------------------------------------------
 
-  // { key: true } of the ones made here, added in batches so that a folder full
-  // of them updates its view once.
-  property var thumbs: ({})
-  property var fresh: []
+  // Notify every open view of the same file in one batch. Only the current
+  // listings remember the result. A later visit checks the disk cache again.
+  signal thumbsReady(var keys)
+  readonly property var fresh: new Set()
   function thumbReady(key) {
-    files.fresh.push(key)
+    files.fresh.add(key)
     if (!batch.running) batch.start()
   }
   Timer {
     id: batch
     interval: 80
     onTriggered: {
-      var next = Object.assign({}, files.thumbs)
-      files.fresh.forEach(function(k) { next[k] = true })
-      files.fresh = []
-      // The next listing finds older ones again.
-      Object.keys(next).slice(0, -2048).forEach(function(k) { delete next[k] })
-      files.thumbs = next
+      files.thumbsReady(files.fresh)
+      files.fresh.clear()
     }
   }
 
@@ -113,7 +112,7 @@ Item {
     var args = []
     entries.forEach(function(e) {
       var kind = Folders.thumbKind(e)
-      if (kind && e.key && !files.thumbs[e.key]) args.push(e.name, e.key, kind)
+      if (kind && e.key && !files.fresh.has(e.key)) args.push(e.name, e.key, kind)
     })
     return Folders.previewCommand(files.previewScript, folder, args, false)
   }
@@ -121,7 +120,7 @@ Item {
   // The desktop's own thumbnail goes first: the listing has checked it.
   function thumbnail(entry) {
     if (entry.thumb && entry.thumb !== "local") return Folders.fileUrl(files.cacheDir + "/thumbnails/" + entry.thumb) + "?v=" + entry.key
-    if (entry.key && (entry.thumb === "local" || files.thumbs[entry.key])) return Folders.fileUrl(files.thumbDir + entry.key + ".png")
+    if (entry.key && entry.thumb === "local") return Folders.fileUrl(files.thumbDir + entry.key + ".png")
     return ""
   }
 

@@ -36,7 +36,7 @@ Item {
 
   // Folded, the cards of the row fan out as the stack, the rest behind its last.
   readonly property int layerIndex: Math.min(index, group.stacked - 1)
-  readonly property real stackCenter: dockWindow.fit.side + group.small / 2 + layerIndex * group.step
+  readonly property real stackCenter: dockWindow.cellSide + group.small / 2 + layerIndex * group.step
   readonly property real shift: (stackCenter - (vertical ? y : x) - length / 2) * (1 - group.unfold)
   readonly property real rise: (layerIndex - (group.stacked - 1) / 2) * group.rise * (1 - group.unfold)
   readonly property real drift: (1 - grow) * Math.round(dockWindow.iconSize * 0.22)
@@ -81,7 +81,7 @@ Item {
     if (leaving && target === 0) forgetLater()
   }
   onLeavingChanged: {
-    if (leaving && dockWindow.hovered === tile) dockWindow.hoverIcon(null, "")
+    if (leaving) dockWindow.leaveIcon(tile)
     growTo(leaving ? 0 : 1)
   }
   onShownChanged: if (leaving && !shown) forgetLater()
@@ -97,7 +97,7 @@ Item {
   Component.onDestruction: {
     if (counted) group.wanted--
     if (group.subject === tile) group.taken(tile, null)
-    if (dockWindow.hovered === tile) dockWindow.hoverIcon(null, "")
+    dockWindow.leaveIcon(tile)
   }
 
   // ---- its picture --------------------------------------------------------------------
@@ -125,109 +125,106 @@ Item {
   readonly property string hoverStyle: hovered ? dock.config.hover : ""
   onHoveredChanged: {
     if (hovered) dockWindow.hoverIcon(tile, tooltip)
-    else if (dockWindow.hovered === tile) dockWindow.hoverIcon(null, "")
+    else dockWindow.leaveIcon(tile)
   }
 
   // ---- drawing -------------------------------------------------------------------------
 
-  Loader {
-    active: tile.hoverStyle === "glow"
-    anchors.centerIn: art
-    sourceComponent: Rectangle {
-      width: art.width * 1.2
-      height: width
-      radius: width / 2
-      color: tile.dock.ink.accent
-      opacity: 0.28
-    }
-  }
-
-  Item {
-    id: art
-    property real lift: tile.hoverStyle === "lift" ? Math.round(width * 0.18) : 0
-    Behavior on lift { NumberAnimation { duration: tile.dock.duration(140); easing.type: Easing.OutCubic } }
-    x: Math.round((tile.dockWindow.cellWidth - width) / 2) + lift * tile.dockWindow.inwardX
-    y: Math.round((tile.dockWindow.cellHeight - height) / 2) + lift * tile.dockWindow.inwardY
-    width: tile.dockWindow.iconSize
-    height: width
-    scale: tile.hoverStyle === "scale" ? 1.15 : 1
-    transformOrigin: tile.dockWindow.popOrigin
-    Behavior on scale { NumberAnimation { duration: tile.dock.duration(120); easing.type: Easing.OutCubic } }
-
-    // The corners cut the picture and what stands in for it alike, but not the
-    // icon on them. Software rendering can't mask.
-    Rectangle {
-      id: corners
-      width: tile.group.card.width
-      height: tile.group.card.height
-      radius: GraphicsInfo.api === GraphicsInfo.Software ? 0 : Math.min(Style.cornerRadius, 2)
-      visible: false
-      layer.enabled: radius > 0
-    }
-    Rectangle {
-      id: card
-      anchors.centerIn: parent
-      width: corners.width
-      height: corners.height
-      color: Commons.Color.background
-      clip: true
-      layer.enabled: corners.layer.enabled && tile.shown
-      layer.smooth: true
-      layer.effect: MultiEffect {
-        maskEnabled: true
-        maskSource: corners
-        maskThresholdMin: 0.5
-        maskSpreadAtMin: 1
-      }
-
-      // A small window with the app's icon, until there is a picture.
-      Item {
-        anchors.fill: parent
-        visible: !tile.pictured || thumbnail.opacity < 1
-        Rectangle { anchors.fill: parent; color: Util.alpha(Commons.Color.foreground, 0.08) }
-        Rectangle {
-          width: parent.width
-          height: Math.max(3, Math.round(parent.height * 0.16))
-          color: Util.alpha(Commons.Color.foreground, 0.14)
-        }
-        SmoothIcon {
-          anchors.centerIn: parent
-          anchors.verticalCenterOffset: Math.round(parent.height * 0.06)
-          width: Math.max(10, Math.round(parent.height * 0.56))
-          height: width
-          source: tile.app ? tile.dock.iconFor(tile.app) : ""
-        }
-      }
-      Image {
-        id: thumbnail
-        anchors.fill: parent
-        source: tile.picture ? tile.picture.url : ""
-        cache: false
-        fillMode: Image.PreserveAspectCrop
-        smooth: true
-        mipmap: true
-        opacity: tile.pictured ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: tile.dock.duration(160) } }
-      }
-      Rectangle {
-        anchors.fill: parent
-        radius: corners.radius
-        color: "transparent"
-        border.width: 1
-        border.color: Util.alpha(Commons.Color.foreground, 0.25)
-      }
-    }
-
+  LiftLayer {
+    dockWindow: tile.dockWindow
+    distance: tile.hoverStyle === "lift" ? Math.round(tile.dockWindow.iconSize * 0.18) : 0
     Loader {
-      active: tile.pictured && tile.app !== ""
-      width: Math.max(12, Math.round(art.width * 0.44))
+      active: tile.hoverStyle === "glow"
+      anchors.centerIn: art
+      sourceComponent: Rectangle {
+        width: art.width * 1.2
+        height: width
+        radius: width / 2
+        color: tile.dock.ink.accent
+        opacity: 0.28
+      }
+    }
+
+    Item {
+      id: art
+      x: Math.round((tile.dockWindow.cellWidth - width) / 2)
+      y: Math.round((tile.dockWindow.cellHeight - height) / 2)
+      width: tile.dockWindow.iconSize
       height: width
-      x: Math.min(art.width - width, Math.round(card.x + card.width - width * 0.72))
-      y: Math.min(art.height - height, Math.round(card.y + card.height - height * 0.72))
-      z: 2
-      sourceComponent: SmoothIcon {
-        anchors.fill: parent
-        source: tile.dock.iconFor(tile.app)
+      scale: tile.hoverStyle === "scale" ? 1.15 : 1
+      transformOrigin: tile.dockWindow.popOrigin
+      Behavior on scale { enabled: tile.dock.animates; ScaleAnimator { duration: tile.dock.duration(120); easing.type: Easing.OutCubic } }
+
+      // The corners cut the picture and what stands in for it alike, but not the
+      // icon on them. Software rendering can't mask.
+      Rectangle {
+        id: card
+        anchors.centerIn: parent
+        width: tile.group.card.width
+        height: tile.group.card.height
+        color: Commons.Color.background
+        clip: true
+        layer.enabled: tile.shown && tile.group.corners.layer.enabled
+        layer.smooth: true
+        layer.effect: MultiEffect {
+          maskEnabled: true
+          maskSource: tile.group.corners
+          maskThresholdMin: 0.5
+          maskSpreadAtMin: 1
+        }
+
+        // A small window with the app's icon, until there is a picture.
+        Item {
+          anchors.fill: parent
+          visible: !tile.pictured || fade.running || thumbnail.opacity < 1
+          Rectangle { anchors.fill: parent; color: Util.alpha(Commons.Color.foreground, 0.08) }
+          Rectangle {
+            width: parent.width
+            height: Math.max(3, Math.round(parent.height * 0.16))
+            color: Util.alpha(Commons.Color.foreground, 0.14)
+          }
+          SmoothIcon {
+            anchors.centerIn: parent
+            anchors.verticalCenterOffset: Math.round(parent.height * 0.06)
+            width: Math.max(10, Math.round(parent.height * 0.56))
+            height: width
+            source: tile.app ? tile.dock.iconFor(tile.app) : ""
+          }
+        }
+        Image {
+          id: thumbnail
+          anchors.fill: parent
+          source: tile.picture ? tile.picture.url : ""
+          cache: false
+          fillMode: Image.PreserveAspectCrop
+          smooth: true
+          mipmap: true
+          opacity: tile.pictured ? 1 : 0
+          Behavior on opacity {
+            enabled: tile.dock.animates
+            OpacityAnimator { id: fade; duration: tile.dock.duration(160) }
+          }
+        }
+        Rectangle {
+          anchors.fill: parent
+          radius: tile.group.corners.radius
+          color: "transparent"
+          border.width: 1
+          border.color: Util.alpha(Commons.Color.foreground, 0.25)
+        }
+      }
+
+      Loader {
+        active: tile.pictured && tile.app !== ""
+        width: Math.max(12, Math.round(art.width * 0.44))
+        height: width
+        x: Math.min(art.width - width, Math.round(card.x + card.width - width * 0.72))
+        y: Math.min(art.height - height, Math.round(card.y + card.height - height * 0.72))
+        z: 2
+        sourceComponent: SmoothIcon {
+          anchors.fill: parent
+          source: tile.dock.iconFor(tile.app)
+        }
       }
     }
   }
@@ -240,7 +237,7 @@ Item {
     acceptedButtons: Qt.LeftButton | Qt.RightButton
     onClicked: function(event) {
       if (!tile.win || tile.leaving) return
-      tile.dockWindow.hoverIcon(null, "")
+      tile.dockWindow.leaveIcon(tile)
       if (event.button === Qt.RightButton) tile.dockWindow.menus.openMinimized(tile, tile.win)
       else tile.dock.restoreMinimized(tile.win, tile.dockWindow.monitorWs)
     }

@@ -99,8 +99,8 @@ Card {
 
   // ---- size -----------------------------------------------------------------------------
 
-  readonly property int margin: Look.px(6)
-  readonly property int rowHeight: Look.px(34)
+  readonly property int margin: Look.menuMargin
+  readonly property int rowHeight: Look.menuRowHeight
   // Where a row's glyph is centered and where its text starts.
   readonly property int glyphCenter: Look.px(19)
   readonly property int textStart: Look.px(36)
@@ -111,7 +111,7 @@ Card {
     for (var i = 0; i < column.children.length; i++) w = Math.max(w, column.children[i].wanted || 0)
     return w
   }
-  readonly property real most: Math.min(maxWidth, Look.px(400))
+  readonly property real most: Math.min(maxWidth, Look.menuMaxWidth)
   width: Math.min(most, Math.max(Look.px(180), Math.ceil(widest)) + (margin + borderLeft) * 2)
   height: Math.min(maxHeight, column.implicitHeight + (margin + borderTop) * 2)
 

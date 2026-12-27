@@ -28,7 +28,12 @@ Process {
   }
 
   function startNext() {
-    if (!alive || !queued || activeRevision !== -1) return
+    if (!alive || activeRevision !== -1) return
+    if (!queued) {
+      // The last command can hold a whole folder's thumbnail requests.
+      if (command.length) command = []
+      return
+    }
     activeRevision = revision
     command = queued
     queued = null

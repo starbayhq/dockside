@@ -63,6 +63,24 @@ test("failed copies publish no partial folder and leave no staging files", t => 
   assert.deepEqual(readdirSync(dest), [])
 })
 
+test("dropping a directory into itself or its subtree stops before copying any data", t => {
+  const { dir, dest } = fixture(t)
+  const alias = join(dir, "alias")
+  symlinkSync(dest, alias)
+  writeFileSync(join(dir, "cp"), '#!/bin/sh\ntouch "$HOME/started"\nexit 1\n', { mode: 0o700 })
+  for (const source of [dest, dir]) {
+    const result = spawnSync("/bin/bash", [copy, alias, source], {
+      env: { HOME: dir, PATH: dir + ":/usr/bin" }, timeout: 5000
+    })
+    assert.equal(result.status, 1)
+    assert.equal(existsSync(join(dir, "started")), false)
+    assert.deepEqual(readdirSync(dest), [])
+  }
+  // A dropped symlink is copied as a link, without traversing the folder.
+  execFileSync("bash", [copy, dest, alias])
+  assert.equal(readlinkSync(join(dest, "alias")), dest)
+})
+
 test("copy numbers full-length names by byte count without splitting UTF-8 or losing the extension", t => {
   const { dir, dest } = fixture(t)
   const limit = Number(execFileSync("getconf", ["NAME_MAX", dest], { encoding: "utf8" }))

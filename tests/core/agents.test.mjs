@@ -118,6 +118,19 @@ test("herdrState and t3ThreadState map agent states to dock badges", () => {
   assert.equal(t({ run: null, completedAt: null }), "")
 })
 
+test("a prepared T3 snapshot shares artwork while keeping each window's menu targets", () => {
+  const t3 = Array.from({ length: 12 }, (_, id) => ({ id, project: "Dockside", run: "running" }))
+  const threads = Agents.threadSummary(t3)
+  const app = { address: "t", pid: 31, key: "t3code" }
+  const windows = [app, { ...app, address: "u" }]
+  const info = Agents.agentInfo({ threads }, windows, {})
+  assert.deepEqual(info, Agents.agentInfo({ t3 }, windows, {}))
+  assert.equal(info.t.count, 12)
+  assert.equal(info.t.rows.length, 8)
+  assert.equal(info.t.rows[0].projectIcon, info.u.rows[0].projectIcon)
+  assert.equal(info.u.rows[0].address, "u")
+})
+
 test("pending T3 decisions outrank unread failures at the eight-row menu limit", () => {
   const app = { address: "t", pid: 31, key: "t3code" }
   const t3 = Array.from({ length: 10 }, (_, id) => ({ id, run: "failed", completedAt: "2026" }))
@@ -358,4 +371,33 @@ test("a minimized window is the end of a process tree, and isn't scanned", () =>
   const owners = Agents.agentOwners([normal, hidden])
   assert.equal(owners[100], normal)
   assert.equal(owners[200], null)
+})
+
+test("T3 discovery can precede a PID and stops when only minimized windows remain", () => {
+  const t3 = { key: "T3Code", pid: 0, address: "0xa" }
+  const parked = { ...t3, minimized: true, pid: 31 }
+  assert.equal(Agents.agentProcesses([t3, parked]).hasT3, true)
+  const { owners, hasT3 } = Agents.agentProcesses([parked, { pid: 32 }])
+  assert.equal(hasT3, false)
+  assert.deepEqual(Object.keys(owners), ["31", "32"])
+  assert.equal(owners[31], null)
+  assert.equal(owners[32], null)
+})
+
+test("unresolved windows preserve ownership until a PID or handle changes", () => {
+  const term = win("foot", 1, { pid: 20, toplevel: {} })
+  const waiting = win("foot", 2, { pid: 0 })
+  const initial = Agents.agentProcesses([term])
+  assert.equal(Agents.agentProcesses([waiting, term], initial), initial)
+  const t3 = Agents.agentProcesses([term, { ...waiting, key: "T3Code" }], initial)
+  assert.equal(t3.hasT3, true)
+  assert.equal(t3.owners, initial.owners)
+  const closed = Agents.agentProcesses([term], t3)
+  assert.equal(closed.hasT3, false)
+  assert.equal(closed.owners, initial.owners)
+  const shared = Agents.agentProcesses([term, { ...waiting, pid: 20 }], closed)
+  assert.equal(shared.owners[20], null)
+  assert.equal(initial.owners[20], term)
+  const replacement = { ...term, toplevel: {} }
+  assert.equal(Agents.agentProcesses([replacement], initial).owners[20], replacement)
 })

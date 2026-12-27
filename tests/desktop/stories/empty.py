@@ -31,7 +31,10 @@ run("dock.setOption('defaultSpaces', true)"); until(shown, 5); sleep(.3); pictur
 # With nothing to show there is no dock.
 run("dock.settings.change({ defaultSpaces: false, menuButton: 'hidden', pins: [], folders: [] })")
 until(lambda: run("dock.dockWindows[0].bodyItem.visible"), False)
+until(lambda: run("dock.dockWindows[0].exclusiveZone"), 0)
+assert not run("dock.dockShown")
 window("foot", 1); until(lambda: run("dock.dockWindows[0].bodyItem.visible")); until(shown, 1)
+until(lambda: run("dock.dockWindows[0].exclusiveZone > 0"))
 
 # The same with animations, which let a workspace shrink away before it goes: nothing stays behind, whatever goes together.
 run("dock.settings.change({ motion: 'reduced', menuButton: 'grid', pins: ['btop'], folders: [{ path: '~/Downloads' }] })")

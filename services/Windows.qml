@@ -1,14 +1,15 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell.Hyprland
-import "../core/Previews.js" as Previews
+import Quickshell.Wayland
 import "../core/Windows.js" as Windows
 import "../core/Workspaces.js" as Workspaces
 
 // The open windows, and what the dock does with them.
 //
-// Every window has a small watcher. Whatever changes, all windows are read once,
-// right after, and a window that is still the same keeps its object, so nothing
-// that shows it has to update.
+// Changes to windows are read together, and a window that is still the same
+// keeps its object. Focus follows Wayland directly, so switching windows
+// leaves workspace sections, geometry and process ownership alone.
 Item {
   id: tracker
 
@@ -16,11 +17,22 @@ Item {
   required property var keyFor
   // Whether the dock hides from windows, and so needs to know where they are.
   property bool watchPlaces: false
+  property bool dockShown: false
   // Not while nobody can see it.
   property bool awake: true
 
   // On normal workspaces: { key, ws, address, focused, pid, monitor, output, toplevel, source }.
   property var windows: []
+  // Window membership changes much less often than the active handle.
+  readonly property var byHandle: {
+    const index = new Map()
+    for (const w of windows) index.set(w.toplevel, w)
+    return index
+  }
+  readonly property var focusedWindow: {
+    const active = ToplevelManager.activeToplevel
+    return active && active.activated ? byHandle.get(active) || null : null
+  }
   // On Omarchy's special:minimized workspace, with the workspace they left as
   // originWs and their title.
   property var minimized: []
@@ -28,6 +40,7 @@ Item {
   // every other window.
   property var mapped: []
   // Where windows are: { ws, monitor, at, size, fullscreen }, dialogs included.
+  // Outside smart hiding, only fullscreen windows matter.
   property var places: []
 
   // The user did something with windows here, whatever else was under way.
@@ -40,76 +53,111 @@ Item {
 
   // ---- reading them ---------------------------------------------------------
 
-  onKeyForChanged: tracker.touch()
   function touch() { Qt.callLater(tracker.read) }
 
   Instantiator {
+    id: rows
     model: Hyprland.toplevels
     delegate: QtObject {
+      id: client
       required property var modelData
-      readonly property var wayland: modelData.wayland
-      readonly property var stamp: [modelData.address, modelData.workspace, modelData.monitor, modelData.lastIpcObject,
-        wayland && [wayland.appId, wayland.activated, wayland.parent],
-        modelData.workspace && modelData.workspace.name === Windows.MINIMIZED_WORKSPACE && wayland && wayland.title]
-      onStampChanged: tracker.touch()
-    }
-    onObjectAdded: tracker.touch()
-    onObjectRemoved: tracker.touch()
-  }
+      // A refresh changes the IPC object for focus history alone. Only
+      // changes to these fields should replace a window or its geometry.
+      readonly property int pid: modelData.lastIpcObject?.pid || 0
+      onPidChanged: if (pid > 0) tracker.finishOpen(modelData.address)
+      readonly property string appId: modelData.wayland?.appId || ""
+      readonly property string key: appId ? tracker.keyFor(appId) : ""
+      readonly property bool minimized: modelData.workspace?.name === Windows.MINIMIZED_WORKSPACE
+      readonly property int origin: minimized ? Windows.minimizedOrigin(Windows.ipcList(modelData.lastIpcObject?.tags)) : 0
+      // objectAdded publishes the initial values. Before that, both
+      // bindings can fire merely to change an undefined value to null.
+      property bool ready: false
+      Component.onCompleted: ready = true
+      readonly property var record: tracker.record(modelData, pid, key, minimized, origin)
+      onRecordChanged: if (ready) tracker.touch()
 
-  property var known: new Map()
-  property string placed: ""
+      readonly property bool fullscreen: {
+        var ipc = modelData.lastIpcObject
+        return !!ipc && ipc.fullscreen >= 2 && !ipc.hidden && ipc.mapped !== false
+      }
+      readonly property rect bounds: {
+        if (!tracker.watchPlaces) return Qt.rect(0, 0, 0, 0)
+        const ipc = modelData.lastIpcObject
+        if (!ipc || ipc.hidden || ipc.mapped === false) return Qt.rect(0, 0, 0, 0)
+        // Each lookup of an IPC sequence crosses the Qt/JavaScript boundary.
+        const at = ipc.at, size = ipc.size
+        return at && size ? Qt.rect(at[0], at[1], size[0], size[1]) : Qt.rect(0, 0, 0, 0)
+      }
+      readonly property var place: modelData.workspace && (fullscreen || bounds.width > 0)
+        ? { ws: modelData.workspace.id, monitor: modelData.monitor, fullscreen: fullscreen,
+            at: [bounds.x, bounds.y], size: [bounds.width, bounds.height] } : null
+      onPlaceChanged: if (ready) tracker.touch()
+
+      // Only watch focus on clients whose geometry can depend on it.
+      // Reading the IPC snapshots on every ordinary tile switch is costly.
+      readonly property bool movable: {
+        if (!tracker.tracking) return false
+        const ipc = modelData.lastIpcObject
+        return !!ipc?.floating || !!ipc?.grouped?.length || modelData.workspace?.lastIpcObject?.tiledLayout === "scrolling"
+      }
+      readonly property bool moving: movable && Hyprland.activeToplevel === modelData
+      onMovingChanged: {
+        if (moving) tracker.movingRow = client
+        else if (tracker.movingRow === client) tracker.movingRow = null
+      }
+    }
+    // A new client often starts without either a Wayland handle or a PID.
+    // Its bindings signal when there is something to publish.
+    onObjectAdded: function(index, object) { if (object.record || object.place) tracker.touch() }
+    onObjectRemoved: function(index, object) {
+      if (tracker.movingRow === object) tracker.movingRow = null
+      tracker.touch()
+    }
+  }
 
   // What was still to be read when the dock goes comes too late.
   property bool alive: true
 
   function read() {
     if (!tracker.alive) return
-    var known = new Map(), places = [], floating = false
-    var mapped = []
-    Hyprland.toplevels.values.forEach(function(t) {
-      var ipc = t.lastIpcObject || {}
-      if (t.workspace && ipc.at && ipc.size && !ipc.hidden && ipc.mapped !== false)
-        places.push({ ws: t.workspace.id, monitor: t.monitor, at: [ipc.at[0], ipc.at[1]], size: [ipc.size[0], ipc.size[1]],
-          fullscreen: ipc.fullscreen >= 2 })
-      if (ipc.floating && t.wayland && t.wayland.activated) floating = true
-      var record = tracker.record(t, ipc)
-      if (!record) return
-      var before = tracker.known.get(t)
-      if (before && Object.keys(record).every(function(k) { return before[k] === record[k] })) record = before
-      known.set(t, record)
+    var places = [], mapped = [], minimized = [], windows = []
+    for (let i = 0; i < rows.count; i++) {
+      const row = rows.objectAt(i)
+      if (!row) continue
+      const place = row.place
+      if (place) places.push(place)
+      const record = row.record
+      if (!record) continue
       mapped.push(record)
-    })
-    tracker.known = known
-    tracker.floating = floating
-    var signature = JSON.stringify(places.map(function(p) { return [p.ws, p.monitor && p.monitor.id, p.at, p.size, p.fullscreen] }))
-    if (signature !== tracker.placed) { tracker.placed = signature; tracker.places = places }
+      if (record.minimized) minimized.push(record)
+      else if (record.ws >= 1) windows.push(record)
+    }
+    tracker.places = Workspaces.reuse(tracker.places, places)
     tracker.mapped = Workspaces.reuse(tracker.mapped, mapped)
-    tracker.minimized = Workspaces.reuse(tracker.minimized, mapped.filter(function(w) { return w.minimized === true }))
-    tracker.windows = Workspaces.reuse(tracker.windows, mapped.filter(function(w) { return w.ws >= 1 }))
+    tracker.minimized = Workspaces.reuse(tracker.minimized, minimized)
+    tracker.windows = Workspaces.reuse(tracker.windows, windows)
   }
 
-  function record(t, ipc) {
-    var w = t.wayland, pid = ipc.pid || 0
-    var minimized = !!t.workspace && t.workspace.name === Windows.MINIMIZED_WORKSPACE
+  function record(t, pid, key, minimized, origin) {
+    var w = t.wayland
     if (w && w.parent && !minimized) return null
-    if (!w || (!minimized && (!w.appId || !t.workspace || t.workspace.id < 1))) return pid > 1 ? { pid: pid } : null
+    if (!w || (!minimized && (!key || !t.workspace || t.workspace.id < 1))) return pid > 1 ? { pid: pid } : null
     var address = String(t.address || "").toLowerCase()
     var out = {
-      key: w.appId ? tracker.keyFor(w.appId) : "",
+      key: key,
       ws: minimized ? 0 : t.workspace.id,
       monitor: t.monitor,
       output: t.monitor ? t.monitor.name : "",
       address: address && address.indexOf("0x") !== 0 ? "0x" + address : address,
-      focused: !minimized && !!w.activated,
+      get focused() { return !this.minimized && !!this.toplevel && !!this.toplevel.activated },
       pid: pid,
       toplevel: w,
       source: t
     }
     if (minimized) {
       out.minimized = true
-      out.originWs = Windows.minimizedOrigin(Windows.ipcList(ipc.tags))
-      out.title = Windows.clip(w.title || ipc.title || "", 128)
+      out.originWs = origin
+      out.title = Windows.clip(w.title || t.lastIpcObject?.title || "", 128)
     }
     return out
   }
@@ -124,16 +172,45 @@ Item {
 
   // Hyprland says that a window moved, but not where to. Nobody asked while the
   // dock had no use for it.
-  onWatchPlacesChanged: if (watchPlaces) refresh()
+  readonly property bool tracking: watchPlaces && awake
+  onTrackingChanged: if (tracking) refresh()
   function refresh() { soon.restart() }
   Timer { id: soon; interval: 120; onTriggered: Hyprland.refreshToplevels() }
+
+  // A new window needs a PID and placement. The shell often supplies both
+  // on its own. While nothing needs hiding, wait out short-lived windows
+  // and ask once for all those still missing from the last client list.
+  readonly property var pendingOpens: new Set()
+  readonly property bool placingWindows: tracking && collectOpens.running
+  onDockShownChanged: if (dockShown && placingWindows) refresh()
+  function addressKey(value) { return String(value).split(",", 1)[0].replace(/^0x/i, "").toLowerCase() }
+  function finishOpen(address) {
+    if (!pendingOpens.size || !pendingOpens.delete(addressKey(address))) return false
+    if (!pendingOpens.size) collectOpens.stop()
+    return true
+  }
+  Timer {
+    id: collectOpens
+    interval: 350
+    onTriggered: {
+      if (!tracker.pendingOpens.size) return
+      tracker.pendingOpens.clear()
+      Hyprland.refreshToplevels()
+    }
+  }
+
+  // Focusing a tile or changing workspace normally leaves geometry alone.
+  // A floating window can have moved since the last poll, and scrolling
+  // and grouped layouts can move windows on focus alone. Check on entry
+  // and exit so the last move before a focus switch is never missed.
+  property QtObject movingRow: null
+  onMovingRowChanged: if (tracking) refresh()
   // Nor does it say when a floating window is dragged about or resized, so look
   // for as long as one has the focus.
-  property bool floating: false
   Timer {
     interval: 1000
     repeat: true
-    running: tracker.watchPlaces && tracker.floating && tracker.awake
+    running: !!tracker.movingRow?.modelData?.lastIpcObject?.floating
     onTriggered: Hyprland.refreshToplevels()
   }
 
@@ -142,10 +219,19 @@ Item {
   // One timer for the next request to settle or pulse to end, on every dock.
   property var attention: ({ requests: {}, urgent: {}, nextAt: 0 })
   readonly property var urgent: attention.urgent
+  readonly property bool hasRequests: Object.keys(attention.requests).length > 0
 
   function checkAttention(event, data) {
+    const active = tracker.focusedWindow
+    // Between requests only a disputed focus matters. Keep the hint on
+    // the current state without publishing a new set of badges or timers.
+    if (!hasRequests && event !== "urgent") {
+      const address = active && event ? Windows.attentionAddress(event, data) : ""
+      tracker.attention.focus = Windows.disputedFocus(tracker.attention.focus, active, event, address)
+      return
+    }
     var now = Date.now()
-    var next = Windows.updateAttention(tracker.attention, tracker.windows, now, event, data)
+    var next = Windows.updateAttention(tracker.attention, tracker.windows, now, event, data, active)
     if (next === tracker.attention) return
     var reschedule = next.nextAt !== tracker.attention.nextAt || !attentionTimer.running
     tracker.attention = next
@@ -157,22 +243,43 @@ Item {
   }
   Timer { id: attentionTimer; onTriggered: tracker.checkAttention() }
   // The windows can be up to date before Hyprland's event arrives.
-  onWindowsChanged: if (attention.focus || Object.keys(attention.requests).length) checkAttention()
+  onWindowsChanged: if (hasRequests) checkAttention()
+  onFocusedWindowChanged: if (hasRequests || attention.focus) checkAttention()
 
-  readonly property var placeEvents: ["openwindow", "closewindow", "movewindowv2", "changefloatingmode",
-    "fullscreen", "workspacev2", "activewindowv2", "moveworkspacev2"]
   Connections {
     target: Hyprland
     function onRawEvent(event) {
-      if (event.name === "urgent" || event.name === "activewindowv2" || event.name === "closewindow")
-        tracker.checkAttention(event.name, event.data)
-      else if (event.name === "activespecial" || event.name === "activespecialv2" || event.name === "dpms")
+      const name = event.name
+      switch (name) {
+      case "urgent": case "activewindowv2":
+        tracker.checkAttention(name, event.data)
+        break
+      case "activespecial": case "activespecialv2": case "dpms":
         Hyprland.refreshMonitors()
-      if (tracker.watchPlaces ? tracker.placeEvents.indexOf(event.name) >= 0
-          : event.name === "fullscreen" || event.name === "openwindow"
-            || ((event.name === "movewindowv2" || event.name === "closewindow")
-              && (tracker.minimized.length || String(event.data || "").indexOf(Windows.MINIMIZED_WORKSPACE) >= 0)))
+        break
+      case "openwindow":
+        if (tracker.tracking && tracker.dockShown) tracker.refresh()
+        else {
+          tracker.pendingOpens.add(tracker.addressKey(event.data))
+          if (!collectOpens.running) collectOpens.start()
+        }
+        break
+      case "closewindow":
+        if (tracker.hasRequests || tracker.attention.focus) tracker.checkAttention(name, event.data)
+        if (tracker.finishOpen(event.data) && !tracker.minimized.length) break
+        if (tracker.tracking || tracker.minimized.length) tracker.refresh()
+        break
+      case "movewindowv2":
+        if (tracker.tracking || tracker.minimized.length || event.data.includes(Windows.MINIMIZED_WORKSPACE)) tracker.refresh()
+        break
+      case "fullscreen":
         tracker.refresh()
+        break
+      case "changefloatingmode": case "moveworkspacev2": case "configreloaded":
+      case "monitoraddedv2": case "monitorremoved":
+        if (tracker.tracking) tracker.refresh()
+        break
+      }
     }
   }
 
@@ -191,7 +298,14 @@ Item {
 
   function raise(w) {
     tracker.dispatch("focus", tracker.at(w))
-    tracker.dispatch("window.alter_zorder", "mode = \"top\", " + tracker.at(w))
+    // Raising a tile changes Alt+Tab order. Check in Hyprland, as restoring
+    // a window can change whether it floats before the dock hears about it.
+    Hyprland.dispatch(`function()
+      local window = hl.get_window("address:${w.address}")
+      if window and window.floating then
+        hl.dispatch(hl.dsp.window.alter_zorder({ mode = "top", window = window }))
+      end
+    end`)
   }
 
   function focusWindow(w) {
@@ -234,9 +348,7 @@ Item {
     tracker.refresh()
   }
 
-  function minimizeFocused() {
-    tracker.minimize(tracker.windows.find(function(w) { return w.focused }))
-  }
+  function minimizeFocused() { tracker.minimize(tracker.focusedWindow) }
 
   function restore(w, ws) {
     var live = Windows.liveMinimized(w, tracker.minimized)

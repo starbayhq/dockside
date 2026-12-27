@@ -37,6 +37,11 @@ function availablePositions(barEdge) {
   return DOCK_EDGES.filter(function(edge) { return edge !== barEdge })
 }
 
+function nearestEdge(x, y, width, height, positions) {
+  var distance = { top: y, bottom: height - y, left: x, right: width - x }
+  return positions.reduce(function(a, b) { return distance[a] <= distance[b] ? a : b })
+}
+
 function dockPosition(preferred, barEdge) {
   if (preferred !== barEdge) return preferred
   return { top: "bottom", bottom: "top", left: "right", right: "left" }[preferred]
@@ -47,8 +52,11 @@ function dockPosition(preferred, barEdge) {
 var PINS_MAX = 24
 function pins(value) {
   if (!Array.isArray(value)) return []
-  return value.filter(function(id, i) {
-    return typeof id === "string" && /^[^\/\x00-\x1f\x7f]{1,255}$/.test(id) && value.indexOf(id) === i
+  var seen = new Set()
+  return value.filter(function(id) {
+    if (typeof id !== "string" || !/^[^\/\x00-\x1f\x7f]{1,255}$/.test(id) || seen.has(id)) return false
+    seen.add(id)
+    return true
   })
 }
 
@@ -57,6 +65,15 @@ function movePin(list, id, to) {
   var rest = list.filter(function(other) { return other !== id })
   if (to >= 0) rest.splice(Math.min(to, rest.length), 0, id)
   return rest
+}
+
+// The app grid drops between icons. A visible neighbor gives the place in
+// the saved list, which also holds running and temporarily uninstalled apps.
+function pinBefore(list, id, before) {
+  if (id === before) return list
+  var to = list.indexOf(before), from = list.indexOf(id)
+  if (to < 0) to = list.length
+  return movePin(list, id, from >= 0 && from < to ? to - 1 : to)
 }
 
 // Settings from disk: anything unexpected falls back to the default, and keys

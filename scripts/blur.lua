@@ -37,9 +37,14 @@ elseif not mine.before and not hl.get_config("decoration.blur.enabled") then
 end
 
 local look = table.concat({ tostring(blur), tostring(ignore), tostring(xray) }, ":")
-if mine.look ~= look then
+-- A running compositor can still have the old combined rule after an update.
+if mine.look ~= look or not mine.overlay then
   if mine.rule then mine.rule:set_enabled(false) end
-  mine.rule = hl.layer_rule({ match = { namespace = "^dockside(-overlay)?$" }, blur = blur, blur_popups = blur, ignore_alpha = ignore })
+  if mine.overlay then mine.overlay:set_enabled(false) end
+  mine.rule = hl.layer_rule({ match = { namespace = "^dockside$" }, blur = blur, blur_popups = blur, ignore_alpha = ignore })
+  -- Overlay.qml requests blur only while it has content. Forcing blur on
+  -- the layer here would keep it active after the popup has closed.
+  mine.overlay = hl.layer_rule({ match = { namespace = "^dockside-overlay$" }, blur_popups = blur, ignore_alpha = ignore })
   if mine.xray then
     mine.xray:set_enabled(xray)
   elseif xray then
@@ -54,6 +59,7 @@ function mine.leave(who)
   if who ~= mine.owner then return end
   restore()
   if mine.rule then mine.rule:set_enabled(false) end
+  if mine.overlay then mine.overlay:set_enabled(false) end
   if mine.xray then mine.xray:set_enabled(false) end
   _G.dockside_blur = nil
 end

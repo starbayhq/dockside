@@ -12,7 +12,13 @@ drag(app("htop"), spot("Section", ws=3)); until(spaces, {"1": ["foot", "foot"], 
 def number(ws):
     x, y, w, h = rect("Section", ws=ws)
     return x + 12, y + h / 2
-drag(number(3), number(1), drop=False); sleep(.2); picture("moving"); pointer.button(0)
+drag(number(3), number(1), drop=False); sleep(.2)
+# The lift uses the full headroom, with no jump as the panel expands.
+assert run("""(() => {
+    const w = dock.dockWindows[0], drag = w.workspaceDrag
+    return drag.held && drag.valid && Math.abs(drag.travel.y) < 2 && w.panelDepth === w.dockExtent + w.tipRoom
+})()""")
+picture("moving"); pointer.button(0)
 until(spaces, {"1": ["htop", "nvim"], "2": ["foot", "foot"], "3": ["btop"]})
 until(lambda: run("dock.spaces.reordering"), False)
 # The layout went along, in its file and on the dock.
@@ -29,4 +35,11 @@ goto(3); ipc("minimize"); until(lambda: "3" not in spaces())
 for c in clients():
     if c["class"] == "btop": tags = c["tags"]
 if "omarchy-minimized-from-3" in "".join(tags):
+    # The client disappears from Hyprland before its tile takes its place.
+    # Don't aim the next drag at the old positions of the workspace numbers.
+    away()
+    until(lambda: shows("MinimizedTile") and run("""(() => {
+        const w = dock.dockWindows[0]
+        return w.centering === 1 && w.bodyItem.width === w.fit.width && !w.workspaceDrag.source
+    })()"""))
     before = spaces(); drag(number(1), number(3)); until(asked, ["omarchy-notification-send Could not reorder workspaces."], 5); assert spaces() == before

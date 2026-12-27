@@ -23,6 +23,12 @@ test("sections: with nothing open there are none, not even the one in front", ()
   assert.deepEqual(Workspaces.buildSections(windows, 21, 0, { block: 2, monitor: "DP-3" }), [])
 })
 
+test("the first displayed window can arrive after another window of a visiting workspace", () => {
+  const windows = [win("a", 11, { output: "old" }), win("b", 11, { output: "here" }), win("c", 1)]
+  const sections = Workspaces.buildSections(windows, 1, 0, { block: 0, monitor: "here" })
+  assert.deepEqual(sections.map(s => [s.id, s.items.map(i => i.key)]), [[1, ["c"]], [11, ["a", "b"]]])
+})
+
 test("what leaves a row keeps its place until it is gone", () => {
   assert.deepEqual(Workspaces.withLeaving(["1", "2", "3"], ["1", "3"]), ["1", "2", "3"])
   assert.deepEqual(Workspaces.withLeaving(["1", "2", "3"], ["3", "5"]), ["1", "2", "3", "5"])
@@ -38,6 +44,15 @@ test("a kept app is at the front only while nothing else in the dock shows it", 
   // One that is open on another display is in none of these sections.
   const here = Workspaces.buildSections([win("zen", 12, { output: "DP-3" })], 1, 0, { block: 0, monitor: "eDP-1" })
   assert.deepEqual(Workspaces.atFront(["zen"], here, []), ["zen"])
+})
+
+test("many pins share one pass over open and minimized apps", () => {
+  let reads = 0
+  const items = Array.from({ length: 128 }, (_, i) => ({ get key() { reads++; return "app" + i } }))
+  const sections = [{ items: items.slice(0, 48) }, { items: items.slice(48, 96) }]
+  const pins = ["mail", "app127", "app0", "chat", "app95", "app96", "music"]
+  assert.deepEqual(Workspaces.atFront(pins, sections, items.slice(96)), ["mail", "chat", "music"])
+  assert.equal(reads, items.length)
 })
 
 test("sections: each monitor shows its own Omarchy block of ten", () => {
@@ -75,6 +90,64 @@ test("what did not change keeps its objects, so only the icons that did are upda
   assert.deepEqual([0, 1].map(i => away[i].items === before[i].items), [true, true])
   const closed = Workspaces.buildSections([b, c], 1, 3, undefined, before)
   assert.equal(closed[0].items[0], before[0].items[1])
+})
+
+test("switching between existing rows only changes the active number", () => {
+  const place = { block: 1, monitor: "DP-1" }
+  const windows = [win("a", 11), win("b", 13), win("c", 3, { output: place.monitor })]
+  const groups = Workspaces.buildSections(windows, -1, 0, place)
+  const first = Workspaces.withActive(groups, 11)
+  const next = Workspaces.withActive(groups, 13, first)
+  assert.deepEqual(next, Workspaces.buildSections(windows, 13, 0, place))
+  assert.equal(next[0].items, first[0].items)
+  assert.equal(next[1].items, first[1].items)
+  assert.equal(next[2], first[2])
+  assert.equal(Workspaces.withActive(groups, 13, next), next)
+  assert.equal(Workspaces.withActive(groups, 12, next), null)
+  assert.deepEqual(Workspaces.withActive([], 11, first), [])
+  assert.equal(groups.some(s => s.active), false)
+})
+
+test("an empty local workspace slots in before visiting numbers and vanishes on switch", () => {
+  const place = { block: 1, monitor: "DP-1" }
+  const windows = [win("a", 12), win("b", 14), win("visitor", 3, { output: place.monitor }), win("other", 25)]
+  const groups = Workspaces.buildSections(windows, -1, 0, place)
+  let previous
+  for (const id of [11, 13, 20, 12, 3]) {
+    const next = Workspaces.withActive(groups, id, previous, place.block)
+    assert.deepEqual(next, Workspaces.buildSections(windows, id, 0, place))
+    assert.equal(Workspaces.withActive(groups, id, next, place.block), next)
+    previous = next
+  }
+  // The other monitor's window could be changing displays. Regroup it.
+  assert.equal(Workspaces.withActive(groups, 25, previous, place.block), null)
+  assert.deepEqual(Workspaces.withActive([], 11, previous, place.block), [])
+})
+
+test("reusing workspace rows keeps interleaved app windows in order and catches moves", () => {
+  const a = win("a", 1), b = win("b", 1), c = win("a", 1, { address: "c" }), d = win("d", 2)
+  const initial = Workspaces.buildSections([a, b, c, d], -1)
+  const build = windows => Workspaces.buildSections(windows, -1, 0, undefined, initial)
+  assert.equal(build([a, b, c, d]), initial)
+  assert.equal(build([a, c, d, b]), initial)
+  const changed = build([c, b, a, d])
+  assert.deepEqual(changed[0].items[0].windows, [c, a])
+  assert.equal(changed[0].items[1], initial[0].items[1])
+  assert.equal(changed[1], initial[1])
+  const moved = build([a, b, { ...c, ws: 2 }, d])
+  assert.deepEqual(moved[0].items[0].windows, [a])
+  assert.equal(moved[1].items[1], initial[1].items[0])
+  assert.deepEqual(initial[0].items[0].windows, [a, c])
+})
+
+test("closing the first app in a crowded row keeps the others without repeatedly searching the old row", () => {
+  const windows = Array.from({ length: 128 }, (_, i) => win("app" + i, 1))
+  let reads = 0
+  const old = windows.map(w => ({ get key() { reads++; return w.key }, windows: [w] }))
+  const next = Workspaces.groupApps(windows.slice(1), old)
+  assert.equal(next.length, old.length - 1)
+  assert.ok(next.every((item, i) => item === old[i + 1]))
+  assert.ok(reads <= 2 * old.length)
 })
 
 test("app ids are data even when they match JavaScript property names", () => {

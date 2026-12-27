@@ -17,14 +17,30 @@ function isT3Code(key) {
   return /^(?:com\.t3tools\.)?t3code(?:\.desktop)?$/i.test(key)
 }
 
+// Window records are replaced when their PID, handle or other details
+// change. A splash screen can come and go before it even has a PID.
+function agentProcesses(windows, previous) {
+  var known = [], hasT3 = false
+  for (var i = 0; i < windows.length; i++) {
+    var w = windows[i]
+    if (w.pid > 1) known.push(w)
+    // T3 Code's reader needs only its app ID, even before the PID arrives.
+    if (!hasT3 && !w.minimized && w.key && isT3Code(w.key)) hasT3 = true
+  }
+  if (previous && known.length === previous.known.length
+      && known.every(function(w, i) { return w === previous.known[i] }))
+    return previous.hasT3 === hasT3 ? previous : { known: known, owners: previous.owners, hasT3: hasT3 }
+  return { known: known, owners: agentOwners(known, hasT3), hasT3: hasT3 }
+}
+
 // A PID identifies a process, not necessarily a single window. A null
 // owner is a boundary: neither attribute its children nor try an ancestor.
-function agentOwners(windows) {
+function agentOwners(windows, checkT3 = true) {
   var byPid = Object.create(null)
-  windows.forEach(function(w) {
-    if (!(w.pid > 1)) return
-    byPid[w.pid] = w.pid in byPid || !w.address || w.minimized || isT3Code(w.key) ? null : w
-  })
+  for (var i = 0; i < windows.length; i++) {
+    var w = windows[i]
+    if (w.pid > 1) byPid[w.pid] = w.pid in byPid || !w.address || w.minimized || (checkT3 && isT3Code(w.key)) ? null : w
+  }
   return byPid
 }
 
@@ -124,6 +140,8 @@ function parseAgentScan(text) {
     trees: obj(raw.trees),
     deferred: Array.isArray(raw.deferred) ? raw.deferred : [],
     deferredSessions: Array.isArray(raw.deferredSessions) ? raw.deferredSessions : [],
+    idleCheck: raw.idleCheck && typeof raw.idleCheck.hosts === "string" && typeof raw.idleCheck.leaves === "string"
+      ? raw.idleCheck : null,
     after: Number.isInteger(raw.after) && raw.after > 1 ? raw.after : 0,
     t3: Array.isArray(raw.t3) ? raw.t3 : null
   }
@@ -293,12 +311,41 @@ function t3MenuRank(t) {
   return AGENT_RANK[t3ThreadState(t)] || 0
 }
 
+var MENU_ROWS = 8
+
+// All T3 windows share a snapshot. Sort and prepare its project artwork
+// once per database change, even when unrelated windows keep coming and going.
+function threadSummary(recent, limit = MENU_ROWS) {
+  if (!recent) return null
+  var state = "", count = 0
+  recent.forEach(function(t) {
+    var current = t3ThreadState(t)
+    state = strongerAgentState(state, current)
+    if (current === "working") count++
+  })
+  // The scanner also counts the threads beyond the returned rows.
+  if (recent.length) {
+    state = strongerAgentState(state, ["", "done", "working", "waiting"][recent[0].strongest])
+    count = Math.max(count, recent[0].workingCount || 0)
+  }
+  if (recent.length > limit) recent = recent.slice().sort(function(a, b) { return t3MenuRank(b) - t3MenuRank(a) })
+  var rows = recent.slice(0, limit).map(function(t) {
+    var row = { id: t.id, text: Windows.clip(t.title, 128), state: t3ThreadState(t) }
+    var project = Windows.clip(t.project, 64)
+    if (project) {
+      row.project = project
+      row.projectId = typeof t.projectId === "string" && t.projectId ? t.projectId.slice(0, 128) : project
+      row.projectIcon = t3ProjectIcon(project, t.projectIcon)
+    }
+    return row
+  })
+  return { state: state, count: count, rows: rows }
+}
+
 // { address: { agent, state, count, rows } } for windows with an agent in
 // them. `reports` is agentWindows' { address: state } from the hooks; rows
 // are what the window's menu lists (herdr's agents, T3 Code's threads). T3
 // Code's windows share one badge and the same recent threads.
-var MENU_ROWS = 8
-
 function agentInfo(scan, windows, reports, owners = agentOwners(windows), limit = MENU_ROWS) {
   var out = {}
   function put(address, agent, state) {
@@ -309,34 +356,14 @@ function agentInfo(scan, windows, reports, owners = agentOwners(windows), limit 
   }
   for (var address in reports || {}) put(address, "", reports[address])
   if (!scan) return out
-  var recent = scan.t3 || []
-  if (recent.length > limit) recent = recent.slice().sort(function(a, b) { return t3MenuRank(b) - t3MenuRank(a) })
-  var threads = recent.map(function(t) {
-    var row = { id: t.id, text: Windows.clip(t.title, 128), state: t3ThreadState(t) }
-    var project = Windows.clip(t.project, 64)
-    if (project) {
-      row.project = project
-      row.projectId = typeof t.projectId === "string" && t.projectId ? t.projectId.slice(0, 128) : project
-      row.projectIcon = t3ProjectIcon(project, t.projectIcon)
-    }
-    return row
-  })
+  var threads = scan.threads || threadSummary(scan.t3, limit)
   windows.forEach(function(w) {
     var key = String(w.pid)
     if (isT3Code(w.key)) {
-      if (!scan.t3) return
-      var cur = put(w.address, "", "")
-      threads.forEach(function(t) {
-        cur.state = strongerAgentState(cur.state, t.state)
-        if (t.state === "working") cur.count++
-      })
-      // The scanner aggregates all threads before returning the recent rows.
-      var totals = scan.t3[0]
-      if (totals) {
-        cur.state = strongerAgentState(cur.state, ["", "done", "working", "waiting"][totals.strongest])
-        cur.count = Math.max(cur.count, totals.workingCount || 0)
-      }
-      cur.rows = threads.slice(0, limit).map(function(t) { return Object.assign({ address: w.address }, t) })
+      if (!threads) return
+      var cur = put(w.address, "", threads.state)
+      cur.count = threads.count
+      cur.rows = threads.rows.map(function(t) { return Object.assign({ address: w.address }, t) })
       return
     }
     // A previous scan may still contain a PID that has since become shared.

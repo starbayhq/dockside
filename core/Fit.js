@@ -42,13 +42,7 @@ function rowWidth(p, count) {
 // change. Bound every intermediate frame using the full widths at the new
 // size.
 function animationFits(input, p) {
-  if (p.level > 0) return false
-  var width = p.width
-  input.sections.concat([input.minimized]).forEach(function(g) {
-    var r = p.rows[g.key]
-    if (r.folded && r.count) width += Math.max(0, rowWidth(p, r.count) - stackWidth(p, r.count))
-  })
-  return width <= input.available
+  return p.level === 0 && p.expandedWidth <= input.available
 }
 
 function metrics(input, p, size, tightness) {
@@ -101,6 +95,42 @@ function measure(input, p) {
   return width
 }
 
+// A title or focus change can replace the window lists without changing
+// any dimensions. With room to spare only the rows with changed counts
+// or folds need measuring. A compressed layout also depends on priority.
+function refit(input, before, prev) {
+  if (!before || !prev || input.available !== before.available || input.vertical !== before.vertical
+      || input.size !== before.size || input.scale !== before.scale || input.md !== before.md
+      || input.side !== before.side || input.sm !== before.sm || input.xs !== before.xs
+      || input.button !== before.button || input.pins !== before.pins || input.folders !== before.folders
+      || input.sections.length !== before.sections.length || input.hot !== before.hot) return plan(input, prev)
+  var tray = input.minimized, oldTray = before.minimized
+  if (tray.count !== oldTray.count || tray.folded !== oldTray.folded || tray.foldable !== oldTray.foldable
+      || tray.visit !== oldTray.visit) return plan(input, prev)
+
+  var width = prev.width, expanded = prev.expandedWidth, rows = prev.rows
+  for (var i = 0; i < input.sections.length; i++) {
+    var s = input.sections[i], old = before.sections[i]
+    if (s.key !== old.key || s.digits !== old.digits || s.visit !== old.visit
+        || (prev.level && s.active !== old.active)) return plan(input, prev)
+    if (s.folded === old.folded && s.count === old.count) continue
+    if (prev.level) return plan(input, prev)
+    var now = s.folded ? stackWidth(prev, s.count) : rowWidth(prev, s.count)
+    var was = old.folded ? stackWidth(prev, old.count) : rowWidth(prev, old.count)
+    width += Math.max(prev.gap, now) - Math.max(prev.gap, was)
+    // A fold trades one width for another but leaves the fully open
+    // layout unchanged. Only a new or departed app changes that bound.
+    if (s.count !== old.count) {
+      expanded += Math.max(prev.gap, rowWidth(prev, s.count)) - Math.max(prev.gap, rowWidth(prev, old.count))
+    }
+    if (rows === prev.rows) rows = Object.assign({}, rows)
+    rows[s.key] = { count: s.count, folded: s.folded, visible: true, label: rows[s.key].label }
+  }
+  if (rows === prev.rows) return prev
+  if (width > input.available) return plan(input, prev)
+  return Object.assign({}, prev, { width: width, expandedWidth: expanded, rows: rows })
+}
+
 function plan(input, prev) {
   var room = Math.max(0, input.available)
   var p = { rows: {}, button: input.button, pins: input.pins, folders: input.folders, overflow: false, level: 0 }
@@ -116,7 +146,20 @@ function plan(input, prev) {
     return measure(input, p) <= room - (prev && level < prev.level ? margin : 0)
   }
   function done() {
-    p.ids = input.sections.filter(function(s) { return p.rows[s.key].visible }).map(function(s) { return s.key })
+    // Opening one row doesn't change its neighbors. Keep their objects
+    // and the list of visible workspace numbers when the cut stays put.
+    var ids = []
+    if (!p.level) p.expandedWidth = p.width
+    groups.forEach(function(g) {
+      var row = p.rows[g.key], old = prev && prev.rows[g.key]
+      if (!p.level && row.folded && row.count)
+        p.expandedWidth += Math.max(0, rowWidth(p, row.count) - stackWidth(p, row.count))
+      if (old && old.count === row.count && old.folded === row.folded
+          && old.label === row.label && old.visible === row.visible) p.rows[g.key] = old
+      if (g !== input.minimized && row.visible) ids.push(g.key)
+    })
+    p.ids = prev && prev.ids.length === ids.length && ids.every(function(id, i) { return id === prev.ids[i] })
+      ? prev.ids : ids
     return p
   }
 

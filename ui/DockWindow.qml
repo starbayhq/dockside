@@ -38,7 +38,9 @@ PanelWindow {
   property int panelLength: 0
   onWidthChanged: if (ready && !vertical) panelLength = width
   onHeightChanged: if (ready && vertical) panelLength = height
-  onVerticalChanged: if (ready) panelLength = lengthOf(window)
+  // Until the compositor sends the new span, the other dimension is still
+  // the old thickness. Fitting to it would unload every visible stack.
+  onVerticalChanged: if (ready) panelLength = screen ? lengthOf(screen) : lengthOf(window)
   readonly property int panelDepth: vertical ? width : height
   readonly property int screenDepth: screen ? (vertical ? screen.width : screen.height) : 1080
 
@@ -85,7 +87,8 @@ PanelWindow {
   readonly property bool outputOff: report?.dpmsStatus === false || report?.disabled === true
   readonly property bool fullscreen: dock.places.some(function(p) { return p.fullscreen && p.ws === window.monitorWs })
   // Nothing of the dock may show or take the pointer.
-  readonly property bool obscured: outputOff || fullscreen || Windows.scratchpadOpen(monitor)
+  readonly property bool suppressed: outputOff || fullscreen || Windows.scratchpadOpen(monitor)
+  readonly property bool obscured: dock.sessionLocked || suppressed
   onObscuredChanged: if (obscured) resetInteraction()
   function resetInteraction() {
     closePreview()
@@ -93,6 +96,8 @@ PanelWindow {
     hovered = null
     revealed = false
     files.clear()
+    gridSlot = -1
+    appsButton.moveEdge = ""
     draggingOut = false
     menus.close()
     closeFolder()
@@ -107,25 +112,65 @@ PanelWindow {
   readonly property int gap: spacing.gap
   readonly property int requestedSize: Math.round(dock.config.iconSize * Style.fontScale)
   readonly property int iconSize: fit.size
-  readonly property int indicatorMargin: Math.max(1, Math.round(fit.inset / 3))
+  readonly property int inset: fit.inset
+  readonly property int indicatorMargin: Math.max(1, Math.round(inset / 3))
   // The marks need 2px of clearance. Icons fill at most 90% of their box, so
   // their own margin counts, and they rise only when that is not enough.
-  readonly property int iconOffset: Math.max(0, indicatorMargin + spacing.dot + 2 - fit.inset - Math.round(iconSize * 0.05))
+  readonly property int iconOffset: Math.max(0, indicatorMargin + spacing.dot + 2 - inset - Math.round(iconSize * 0.05))
   readonly property int iconOffsetX: iconOffset * inwardX
   readonly property int iconOffsetY: iconOffset * inwardY
   // An icon's room across the dock and along it.
   readonly property int slotSize: fit.slot
   readonly property int cellSize: fit.cell
+  // A refit often just opens one workspace and folds another. Keep the
+  // measurements that every section and stack reads independent of its rows.
+  readonly property int fitGap: fit.gap
+  readonly property int fitEdge: fit.edge
+  readonly property int visiblePins: fit.pins
+  readonly property int visibleFolders: fit.folders
+  readonly property bool overflowing: fit.overflow
+  readonly property int cellSide: fit.side
+  readonly property int labelSize: fit.font
+  readonly property var metrics: ({ size: iconSize, side: cellSide, cell: cellSize, gap: fitGap })
   readonly property int cellWidth: vertical ? slotSize : cellSize
   readonly property int cellHeight: vertical ? cellSize : slotSize
   readonly property int dockThickness: Math.max(slotSize, heldSlotSize) + gap * 2
   readonly property int edgeGap: Math.max(4, Style.spacing.md - 1)
   readonly property int dockExtent: dockThickness + edgeGap
+  readonly property real previewWidth: (screen ? screen.width : width) * 0.45
+  readonly property int previewPad: Look.px(8) + Border.top(Look.borderSpec)
   readonly property int previewHeight: Math.round(200 * Style.fontScale)
   // Names beside a vertical dock need room for a line of text. Both stay within
   // a display smaller than that.
   readonly property int tipRoom: Math.max(0, Math.min(screenDepth - dockExtent, vertical
     ? Math.round(320 * Style.fontScale) : Math.max(48, Math.round(requestedSize * 1.6))))
+  // Keep the panel stable through a hover. A lifted workspace or a file
+  // dragged in from outside can need more room than the dock's own names.
+  // A bouncing icon can also be lifted, with a pulsing badge above it.
+  // Their maximum travel is 35%, 18% and 19% of the full icon size.
+  readonly property int artRoom: Math.ceil(requestedSize * 0.72)
+  // Even opening every stack at once cannot expose the overflow button
+  // if the uncompressed rows fit. Keep its allowance under layout pressure.
+  readonly property bool mayOverflow: fit.level > 0 || fit.expandedWidth > panelLength
+  readonly property int panelRoom: {
+    if (workspaceDrag.source || (vertical && (files.active || minimized.length))) return tipRoom
+    const names = vertical ? tip.nameWidth : Look.px(26)
+    const allNames = vertical ? Math.max(names, tip.overflowWidth) : names
+    const fractional = !Number.isInteger(pixelScale)
+    const inset = fractional ? gap + Math.ceil(requestedSize * 0.8) : artRoom
+    const full = Math.min(tipRoom, Math.max(inset, gap + allNames))
+    let needed = Math.max(artRoom, gap + names)
+    if (vertical) {
+      if (mayOverflow || needed >= full) return full
+      // Allocate the surface in whole cells. A slightly longer name can
+      // then fit without a resize or a cancelled hover on the right edge.
+      needed = Math.ceil((dockExtent + needed) / cellSize) * cellSize - dockExtent
+    }
+
+    // Trim only whole device pixels so the app grid keeps the same origin.
+    while (needed < full && fractional && !Number.isInteger((full - needed) * pixelScale)) ++needed
+    return Math.min(full, needed)
+  }
   readonly property int popupRoom: Math.max(0, Math.min(screenDepth - dockExtent, vertical
     ? Math.max(Math.round(720 * Style.fontScale), Math.round(screenDepth * 0.72))
     : Math.max(Style.spacing.popupRowHeight * 20, previewHeight + Style.spacing.md * 2 + gap,
@@ -134,6 +179,7 @@ PanelWindow {
   readonly property alias pixels: pixels
   Pixels {
     id: pixels
+    pixelScale: window.pixelScale
     // One dock reads the wallpaper for all of them.
     wallpaper: window.dock.dockWindows[0] === window && window.screen
       ? { url: window.dock.theme.wallpaper, width: window.screen.width, height: window.screen.height, edge: window.position } : null
@@ -152,17 +198,20 @@ PanelWindow {
     left: window.position !== "right"
     right: window.position !== "left"
   }
-  implicitWidth: vertical ? dockExtent + tipRoom : 0
-  implicitHeight: vertical ? 0 : dockExtent + tipRoom
+  implicitWidth: vertical ? dockExtent + panelRoom : 0
+  implicitHeight: vertical ? 0 : dockExtent + panelRoom
   exclusionMode: ExclusionMode.Normal
-  exclusiveZone: obscured || autohide !== "off" ? 0 : dockExtent
+  // Keep tiled windows in place across a lock, but leave no empty strip
+  // when the last item has gone.
+  readonly property bool hasItems: fit.width > fitEdge * 2
+  exclusiveZone: !hasItems || suppressed || autohide !== "off" ? 0 : dockExtent
 
   mask: Region {
-    item: window.obscured ? null : window.shown ? body : revealStrip
+    item: window.obscured || !window.hasItems ? null : window.shown ? body : revealStrip
     Region { item: !window.obscured && window.dragging ? window.contentItem : null }
     // A dock that hides keeps its edge while out, or a pointer sliding along the
     // screen's edge would drop it and call it straight back.
-    Region { item: !window.obscured && window.shown && window.covered ? revealStrip : null }
+    Region { item: window.shown && window.covered ? revealStrip : null }
   }
 
   // Blur only behind the card, or behind the current workspace without one.
@@ -203,13 +252,14 @@ PanelWindow {
   readonly property bool covered: {
     if (autohide !== "smart") return autohide === "always"
     if (!area || monitorWs < 1) return false
-    return Windows.coversEdge(dock.places.filter(function(p) {
-      return p.ws === window.monitorWs && (!p.monitor || p.monitor === window.monitor)
-    }), area, position, dockExtent + gap)
+    if (Windows.coversEdge(dock.places, area, position, dockExtent + gap, monitorWs, monitor)) return true
+    // When a tile is replaced while tucked away, its successor can be
+    // mapped before its bounds arrive. Don't flash the dock in between.
+    return dock.placingWindows && dock.windows.some(w => w.ws === window.monitorWs && !w.pid)
   }
   property bool revealed: false
-  readonly property bool busy: files.active || menuOpen || previewOpen || folderOpen || dragging || bodyHover.hovered || welcomeOpen
-  readonly property bool shown: !obscured && (!covered || revealed || busy)
+  readonly property bool busy: files.active || gridSlot >= 0 || menuOpen || previewOpen || folderOpen || dragging || bodyHover.hovered || welcomeOpen
+  readonly property bool shown: hasItems && !obscured && (!covered || revealed || busy)
   function updateHide() {
     if (revealed && !busy && !edgeHover.hovered) hideTimer.restart()
     else hideTimer.stop()
@@ -246,8 +296,20 @@ PanelWindow {
   // Each display has its own ten of Omarchy's workspaces.
   readonly property int block: Workspaces.monitorBlock(dock.spaces.blocks, screen ? screen.name : "", monitorWs)
   // The last result, so that what stayed the same keeps its objects.
-  readonly property var last: ({ sections: [] })
-  readonly property var sections: last.sections = dock.sectionsFor(block, screen ? screen.name : "", monitorWs, last.sections)
+  readonly property var last: ({ groups: [], sections: [] })
+  readonly property var groups: deferRows && !dock.pins.length ? last.groups
+    : (last.groups = dock.sectionsFor(block, screen ? screen.name : "", -1, last.groups))
+  // While tucked away, keep pins and window ownership current, but don't
+  // lay out or redraw workspace rows until the dock comes back. With no
+  // apps button the rows may be what gives the dock a reveal strip.
+  readonly property bool deferRows: covered && !revealed && !busy && dock.config.menuButton !== "hidden"
+    && !dock.spaces.reordering && !dock.settingsOpen && !dock.gridOpen
+  readonly property var sections: deferRows ? last.sections
+    : (last.sections = Workspaces.withActive(groups, monitorWs, last.sections, block)
+      || dock.sectionsFor(block, screen ? screen.name : "", monitorWs, last.sections))
+  // Switching between occupied workspaces leaves the set of layout files
+  // alone. Only an extra workspace number needs the active list instead.
+  readonly property var layoutRows: !deferRows && sections.length === groups.length ? groups : sections
   readonly property var sectionsById: {
     var map = {}
     sections.forEach(function(s) { map[s.id] = s })
@@ -259,7 +321,7 @@ PanelWindow {
   KeyedModel { id: sectionKeys }
   // One that opens or closes grows and shrinks (ui/Section.qml), and stays in the
   // row until it has gone.
-  readonly property bool animateSections: ready && shown && animateFold && dock.animates
+  readonly property bool animateSections: ready && shown && visibleExtent > 0 && animateFold && dock.animates
   function syncSections() {
     if (!dock.spaces.reordering) sectionKeys.sync(Workspaces.withLeaving(animateSections ? sectionsInRow() : [], fit.ids))
   }
@@ -352,10 +414,14 @@ PanelWindow {
     return row && !row.leaving ? minimizedByKey[row.key] : null
   }
 
-  // The kept apps at the front. The plan counts them itself, as this property can
-  // still be about the windows before a change.
-  function atFront() { return Workspaces.atFront(dock.pins, sections, minimized) }
-  readonly property var pins: atFront()
+  // Opening an empty workspace or trading active rows leaves pin ownership
+  // alone. Only a workspace visiting from another block can add more apps.
+  readonly property bool visiting: !deferRows && monitorWs > 0 && Workspaces.spaceBlock(monitorWs) !== block
+  readonly property var pins: {
+    if (!dock.pins.length) return dock.pins
+    const keys = Workspaces.atFront(dock.pins, visiting ? sections : groups, minimized)
+    return last.pins = Workspaces.reuse(last.pins || [], keys)
+  }
 
   Component.onCompleted: {
     syncMinimized()
@@ -370,14 +436,13 @@ PanelWindow {
   // The widest a number can be, in bold, measured apart from the size being
   // solved for: focusing a workspace must not cost its neighbors a pixel.
   FontMetrics { id: digits; font.family: Look.fontFamily; font.pixelSize: 100; font.bold: true }
-  readonly property var digitWidths: new Map()
-  function digitWidth(number) {
-    var key = digits.font.family + " " + number
-    if (!digitWidths.has(key)) digitWidths.set(key, digits.advanceWidth(String(number)) / 100)
-    return digitWidths.get(key)
+  readonly property var digitWidths: {
+    // Invalidate the cached measurements when the theme changes fonts.
+    var family = digits.font.family
+    return []
   }
   readonly property var fitInput: {
-    var c = dock.config, opened = openItems
+    var c = dock.config, opened = openItems, widths = digitWidths
     return {
       available: panelLength || (screen ? lengthOf(screen) : 0),
       vertical: vertical,
@@ -385,15 +450,15 @@ PanelWindow {
       hot: opened.includes(hotKey) ? hotKey : "",
       sections: sections.map(function(s) {
         var key = String(s.id), count = s.items.length, visit = opened.indexOf(key)
-        return { key: key, count: count, visit: visit, active: s.active, digits: digitWidth(Workspaces.spaceSlot(s.id)),
+        var number = Workspaces.spaceSlot(s.id)
+        if (widths[number] === undefined) widths[number] = digits.advanceWidth(String(number)) / 100
+        return { key: key, count: count, visit: visit, active: s.active, digits: widths[number],
           folded: c.collapse && !s.active && (count > 1 || c.collapseSingle) && visit < 0 }
       }),
-      button: c.menuButton !== "hidden", pins: atFront().length, folders: c.folders.length,
+      button: c.menuButton !== "hidden", pins: pins.length, folders: c.folders.length,
       minimized: Windows.minimizedGroup(minimizedKeys.count, opened.indexOf("minimized"), minimized.length)
     }
   }
-  // Most updates change nothing here, and then nothing is laid out again.
-  readonly property string fitSignature: JSON.stringify(fitInput)
   property var fit: Fit.plan(fitInput)
   property bool plannedVertical: false
   property int heldSlotSize: 0
@@ -406,13 +471,16 @@ PanelWindow {
   function updateFit() {
     if (!ready || fitFrozen) return
     plannedVertical = vertical
-    var next = Fit.plan(fitInput, fit)
-    snapFit = fit.level > 0 || !Fit.animationFits(fitInput, next)
+    var input = fitInput, next = Fit.refit(input, last.fitInput, fit)
+    last.fitInput = input
+    if (next === fit) return
+    snapFit = fit.level > 0 || !Fit.animationFits(input, next)
+    var sync = next.ids !== fit.ids || sectionKeys.count !== next.ids.length
     fit = next
-    syncSections()
+    if (sync) syncSections()
     if (!next.overflow && (menus.overflowOpen || menus.anchor === more)) menus.close()
   }
-  onFitSignatureChanged: {
+  onFitInputChanged: {
     // Let both dimensions settle when the dock turns, or fitting to the old
     // thickness would feed a resize back into this.
     if (plannedVertical !== vertical) Qt.callLater(window.updateFit)
@@ -477,7 +545,11 @@ PanelWindow {
   }
   // Where an item of the strip, or of a row in it, starts in the body. One that
   // is just going away has no row any more.
-  function stripStart(item) { return along(strip) + along(item) + (!item.parent || item.parent === strip ? 0 : along(item.parent)) }
+  function stripStart(item) {
+    const row = item.parent
+    if (vertical) return strip.y + item.y + (row && row !== strip ? row.y : 0)
+    return strip.x + item.x + (row && row !== strip ? row.x : 0)
+  }
   function pickAnchor(p) {
     // Nor while a tile leaves: syncMinimized holds the dock until it is gone.
     if (workspaceDrag.source || minimizedKeys.count > minimized.length) return
@@ -515,7 +587,12 @@ PanelWindow {
       window.openItems = []
       window.hotKey = ""
       window.heldSlotSize = 0
-      toCenter.restart()
+      // A click can put the pointer back on a client without having
+      // displaced the dock. In that case there is no slide to draw.
+      if (body.length === window.fit.width && window.anchorSnap === Math.round(body.centered)) {
+        toCenter.stop()
+        window.centering = 1
+      } else toCenter.restart()
     }
   }
 
@@ -527,16 +604,16 @@ PanelWindow {
 
   property Item hovered: null
   property string hoveredName: ""
-  function hoverIcon(item, name) {
-    if (item) { hovered = item; hoveredName = name }
-    else hovered = null
-  }
+  // Qt can deliver the new icon's enter before the old icon's leave.
+  // Only the icon that owns the tip can dismiss it.
+  function hoverIcon(item, name) { hovered = item; hoveredName = name }
+  function leaveIcon(item) { if (hovered === item) hovered = null }
 
   // A workspace's picture: it comes up once the pointer has rested on a section
   // that isn't in front, and stays while the pointer is on either of them.
   property Item previewSection: null
   readonly property bool previewOpen: !!previewSection
-  readonly property bool canPreview: dock.config.previews && !dock.sessionLocked && !obscured
+  readonly property bool canPreview: dock.config.previews && !obscured
     && Previews.outputPresent(monitor, Quickshell.screens, Hyprland.monitors.values)
   onCanPreviewChanged: if (!canPreview) closePreview()
   function showPreview(section) {
@@ -565,7 +642,7 @@ PanelWindow {
   function closeFolder() { openFolderItem = null }
 
   readonly property bool welcomeOpen: !!dock.omarchy && dock.omarchy.welcome && !!screen && dock.omarchy.screen === screen.name
-    && !obscured && !dock.sessionLocked && !dock.settingsOpen && !menuOpen && !folderOpen && !previewOpen && !iconDragging && !files.active
+    && !obscured && !dock.settingsOpen && !menuOpen && !folderOpen && !previewOpen && !iconDragging && !files.active
 
   // An icon that didn't fit has its popup open from ».
   function popupAnchor(item) { return item && !item.visible && more.visible ? more : item }
@@ -590,14 +667,28 @@ PanelWindow {
 
   // ---- dragging an icon -----------------------------------------------------------------------
 
+  // The app grid has the pointer and reports coordinates on this screen.
+  // Use the dock's resting position even while it is sliding into view.
+  property int gridSlot: -1
+  readonly property real pinStart: fitEdge + (fit.button ? cellSize + fitGap : 0)
+  function gridSlotAt(x, y) {
+    if (obscured || !hasItems) return -1
+    const p = Qt.point(x, y)
+    const distance = leading ? across(p) : screenDepth - across(p)
+    const at = along(p) - startInset - body.start
+    if (distance < 0 || distance > dockExtent + slotSize || at < -slotSize || at > body.length + slotSize) return -1
+    return Math.max(0, Math.min(fit.pins, pins.length, Math.round((at - pinStart) / cellSize)))
+  }
+
   // An app goes to another workspace with its windows, a kept app to another
   // place in its row, and that or a folder off the dock.
   property bool iconDragging: false
-  readonly property bool dragging: iconDragging || !!workspaceDrag.source
+  readonly property bool dragging: iconDragging || !!workspaceDrag.source || appsButton.moving
   property point dragAt
   property string dragKey: ""
   property int dragWs: 0
   property int dragFolder: -1
+  property string dragPath: ""
   property bool dragsPin: false
   readonly property int dragPin: dragsPin ? pins.indexOf(dragKey) : -1
   // The section to drop the app on.
@@ -621,6 +712,7 @@ PanelWindow {
     dragKey = key
     dragWs = ws
     dragFolder = folder
+    dragPath = dock.config.folders[folder]?.path || ""
     dragAt = at
     dragsPin = ws < 0 && folder < 0
     iconDragging = true
@@ -630,10 +722,11 @@ PanelWindow {
     dragAt = at
     var section = sectionsById[dragWs], target = dropSection, off = dropsOff, folder = dragFolder, key = dragKey
     var pin = dragPin, place = pin >= 0 && pinLoader.item ? pinLoader.item.to : -1
+    var sameFolder = folder >= 0 && dock.config.folders[folder]?.path === dragPath
     var item = section && target ? section.items.find(function(i) { return i.key === key }) : null
     cancelDrag()
     if (item) dock.moveWindows(item.windows, target.ws)
-    else if (off && folder >= 0) dock.editFolder(folder, null)
+    else if (off && sameFolder) dock.editFolder(folder, null)
     else if (off && pin >= 0) dock.togglePin(key)
     else if (place >= 0 && place !== pin) dock.movePin(key, pins[place])
   }
@@ -641,6 +734,7 @@ PanelWindow {
     iconDragging = false
     dragKey = ""
     dragFolder = -1
+    dragPath = ""
     dragsPin = false
   }
   function inside(item, at) {
@@ -655,6 +749,40 @@ PanelWindow {
 
   // ---- the card -----------------------------------------------------------------------------------
 
+  // Keep the hit targets in their cells. Only the moving artwork
+  // draws above the card, and only while the layout is at rest.
+  readonly property alias artLayer: artLayer
+  function settledSection() {
+    if (!animateSections || !body.visible || body.length !== fit.width
+        || body.edgeOffset !== edgeGap || dock.launching) return null
+    // A rounded panel extent changes the sampling grid of a smaller texture.
+    if (!Number.isInteger(pixelScale * 4) || !Number.isInteger(width * pixelScale)
+        || !Number.isInteger(height * pixelScale)) return null
+    let active = null
+    for (let i = 0; i < sectionRepeater.count; ++i) {
+      const section = sectionRepeater.itemAt(i)
+      if (!section || section.agentState || section.changing || section.presence !== 1) return null
+      if (section.active) active = section
+    }
+    return active
+  }
+
+  readonly property Item pulseIcon: {
+    if (Object.values(dock.urgent).filter(state => state === "pulse").length !== 1
+        || dock.config.attention !== "pulse" || engaged || centering !== 1
+        || cellSide * 2 < iconSize * 0.1) return null
+    return settledSection()?.pulseIcon() ?? null
+  }
+  // A 15% zoom needs 7.5% clearance at either end of the row.
+  readonly property Item hoverRow: {
+    if (!bodyHover.hovered || !anchorItem || menuOpen || previewOpen || folderOpen
+        || toCenter.running || (dock.config.hover !== "scale" && dock.config.hover !== "lift")
+        || cellSide * 2 + fitGap < iconSize * 0.075 || Object.keys(dock.urgent).length > 0) return null
+    const section = settledSection()
+    return section === anchorItem ? section.openRow() : null
+  }
+
+  readonly property alias stripItem: strip
   readonly property alias bodyItem: body
   readonly property real bodyStart: body.start
   readonly property alias appsButton: appsButton
@@ -664,22 +792,31 @@ PanelWindow {
   readonly property real visibleExtent: body.edgeOffset + dockThickness
 
   Loader {
-    anchors.fill: body
+    id: shadowLoader
+    // Include the shadow in the hover texture. Outside hover it stays
+    // independent of the card's opacity while dragging the apps button.
+    parent: window.hoverRow ? body : window.contentItem
+    z: -1
+    // An anchor to the same item can retain its old sibling offset
+    // when that item becomes the parent.
+    x: parent === body ? 0 : body.x
+    y: parent === body ? 0 : body.y
+    width: body.width
+    height: body.height
     active: body.visible && window.dock.config.shadow && body.color.a > 0
     sourceComponent: Shadow { dockWindow: window; card: body }
   }
 
   Rectangle {
     id: body
-    readonly property real length: window.lengthOf(strip) + window.fit.edge * 2
+    readonly property real length: (window.vertical ? strip.height : strip.width) + window.fitEdge * 2
     readonly property bool returning: toCenter.running && !!window.anchorItem
     readonly property real centered: (window.panelLength - (returning ? window.fit.width : length)) / 2
     readonly property real anchored: returning ? window.anchorSnap
       : window.anchorItem && window.anchorItem.parent && window.anchorItem.visible
-      ? window.anchorAt - window.stripStart(window.anchorItem)
-      : window.centering < 1 ? window.anchorSnap : centered
+      ? window.anchorAt - window.stripStart(window.anchorItem) : window.anchorSnap
     readonly property real start: Math.max(0, Math.min(window.panelLength - length,
-      Math.round(anchored + (centered - anchored) * window.centering)))
+      Math.round(window.centering === 1 ? centered : anchored + (centered - anchored) * window.centering)))
     property real edgeOffset: window.shown ? window.edgeGap : -window.dockThickness - 2
     Behavior on edgeOffset { NumberAnimation { duration: window.dock.duration(200); easing.type: Easing.OutCubic } }
     readonly property real cross: window.leading ? edgeOffset : window.panelDepth - window.visibleExtent
@@ -692,9 +829,9 @@ PanelWindow {
     border.width: files.adds ? 2 : window.dock.config.border ? Math.max(1, Style.normalBorderWidth) : 0
     border.color: files.adds ? window.dock.ink.accent : window.dock.theme.borderColor
     antialiasing: radius > 0
-    opacity: window.obscured ? 0 : 1
+    opacity: window.obscured ? 0 : appsButton.moving ? 0.55 : 1
     // There can be nothing at all to show.
-    visible: !window.obscured && (window.shown || window.visibleExtent > 0) && length > window.fit.edge * 2
+    visible: !window.obscured && (window.shown || window.visibleExtent > 0) && length > window.fitEdge * 2
 
     HoverHandler {
       id: bodyHover
@@ -714,6 +851,17 @@ PanelWindow {
     }
     FileDrop { id: files; anchors.fill: parent; dockWindow: window }
 
+    Rectangle {
+      visible: window.gridSlot >= 0
+      readonly property real at: window.pinStart + window.gridSlot * window.cellSize - 1
+      x: window.vertical ? window.gap : at
+      y: window.vertical ? at : window.gap
+      width: window.vertical ? window.slotSize : 2
+      height: window.vertical ? 2 : window.slotSize
+      color: window.dock.ink.accent
+      z: 2
+    }
+
     WorkspaceDrag {
       id: workspaceDrag
       dockWindow: window
@@ -728,16 +876,16 @@ PanelWindow {
       vertical: window.vertical
       enabled: !window.dock.spaces.reordering
       readonly property real cross: Math.round((window.dockThickness - window.slotSize) / 2)
-      x: window.vertical ? cross : window.fit.edge
-      y: window.vertical ? window.fit.edge : cross
-      spacing: window.fit.gap
+      x: window.vertical ? cross : window.fitEdge
+      y: window.vertical ? window.fitEdge : cross
+      spacing: window.fitGap
 
       AppsButton { id: appsButton; dockWindow: window; visible: window.fit.button }
       Lazy {
         id: pinLoader
         wanted: window.dock.pins.length > 0
         // Also while the last one shrinks away.
-        visible: wanted && (window.fit.pins > 0 || !!item && item.naturalLength > 0)
+        visible: wanted && (window.visiblePins > 0 || !!item && item.naturalLength > 0)
         file: Qt.resolvedUrl("PinnedRow.qml")
         values: ({ dockWindow: window })
       }
@@ -760,7 +908,7 @@ PanelWindow {
       Lazy {
         id: folderLoader
         wanted: window.dock.config.folders.length > 0 && !!window.dock.files
-        visible: window.fit.folders > 0 && wanted
+        visible: window.visibleFolders > 0 && wanted
         file: Qt.resolvedUrl("folders/FolderRow.qml")
         values: ({ dockWindow: window })
       }
@@ -792,7 +940,7 @@ PanelWindow {
 
       Item {
         id: more
-        visible: window.fit.overflow
+        visible: window.overflowing
         width: window.vertical ? window.slotSize : window.fit.moreWidth
         height: window.vertical ? window.fit.moreWidth : window.slotSize
         Accessible.role: Accessible.Button
@@ -813,14 +961,52 @@ PanelWindow {
           anchors.fill: parent
           hoverEnabled: true
           cursorShape: Qt.PointingHandCursor
-          onContainsMouseChanged: window.hoverIcon(containsMouse ? more : null, more.Accessible.name)
+          onContainsMouseChanged: if (containsMouse) window.hoverIcon(more, more.Accessible.name); else window.leaveIcon(more)
           onClicked: menus.toggleOverflow()
         }
       }
     }
   }
 
+  // A live source repaints if an icon or theme changes. Round outward
+  // to multiples of four for quarter scales, including the card edges.
+  ShaderEffectSource {
+    visible: !!artLayer.target
+    sourceItem: visible ? body : null
+    hideSource: true
+    // A pin or folder can still be lowering as the pointer reaches
+    // the row. Include the entire lift, even with dense spacing.
+    readonly property int pad: window.hoverRow
+      ? Math.max(2, (shadowLoader.item?.spread ?? 0) + 1,
+                 Math.round(window.iconSize * 0.18) + window.iconOffset - window.inset - window.gap + 1) : 2
+    x: visible ? Math.floor((body.x - pad) / 4) * 4 : 0
+    y: visible ? Math.floor((body.y - pad) / 4) * 4 : 0
+    width: visible ? Math.ceil((body.x + body.width + pad) / 4) * 4 - x : 0
+    height: visible ? Math.ceil((body.y + body.height + pad) / 4) * 4 - y : 0
+    sourceRect: visible ? Qt.rect(x - body.x, y - body.y, width, height) : Qt.rect(0, 0, 0, 0)
+  }
+
+  Item {
+    id: artLayer
+    readonly property Item target: window.pulseIcon || window.hoverRow
+    TransformWatcher {
+      id: artWatch
+      a: window.contentItem
+      b: artLayer.target
+    }
+    readonly property point at: {
+      // mapToItem alone does not track changes in the parent chain.
+      const _ = artWatch.transform
+      return target ? target.mapToItem(window.contentItem, 0, 0) : Qt.point(0, 0)
+    }
+    x: at.x
+    y: at.y
+    width: window.cellWidth
+    height: window.cellHeight
+  }
+
   NameTip {
+    id: tip
     dockWindow: window
     readonly property bool dropping: !!files.target || files.adds
     visible: !window.obscured && !!subject && !window.menuOpen && !window.dragging && !window.previewOpen && !window.folderOpen

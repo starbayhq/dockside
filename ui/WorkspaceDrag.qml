@@ -33,7 +33,9 @@ Item {
     dockWindow.closePreview()
     dockWindow.hovered = null
     dockWindow.holdAnchor(row)
-    pressAt = at
+    // The panel can expand inward for the lift. Measure travel relative
+    // to the anchored row so resizing the surface cannot move the grab.
+    pressAt = row.mapFromItem(dockWindow.contentItem, at.x, at.y)
     travel = Qt.point(0, 0)
     from = item.index
     to = from
@@ -44,8 +46,8 @@ Item {
 
   function move(at) {
     if (!held || !source) return
-    travel = Qt.point(at.x - pressAt.x, at.y - pressAt.y)
     var local = row.mapFromItem(dockWindow.contentItem, at.x, at.y)
+    travel = Qt.point(local.x - pressAt.x, local.y - pressAt.y)
     var pad = dockWindow.gap
     var inside = local.x >= -pad && local.x <= row.width + pad && local.y >= -pad && local.y <= row.height + pad
     var widths = []

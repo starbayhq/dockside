@@ -89,10 +89,12 @@ test("fitPalette lifts the paper off its surface and the colors off the paper", 
 test("hairline snaps 1 px dividers to identical device-pixel widths at fractional scales", () => {
   for (const scale of [1, 1.25, 1.5, 1.75, 2, 2.5]) {
     const expectedPhys = Math.max(1, Math.round(scale))
-    for (let x = 100; x < 112; x++) {
-      const h = Colors.hairline(x, scale)
-      const physStart = (x + h.offset) * scale
-      const physWidth = h.width * scale
+    const width = Colors.hairlineWidth(scale)
+    for (let x = 100; x < 112; x += .125) {
+      const offset = Colors.hairlineOffset(x, scale, width)
+      const physStart = (x + offset) * scale
+      const physWidth = width * scale
+      assert.ok(Math.abs(offset - (1 - width) / 2) <= .5 / scale + 1e-6)
       assert.ok(Math.abs(physStart - Math.round(physStart)) < 1e-6, `start ${physStart} at x=${x} s=${scale}`)
       assert.ok(Math.abs(physWidth - expectedPhys) < 1e-6, `width ${physWidth} at x=${x} s=${scale}`)
     }

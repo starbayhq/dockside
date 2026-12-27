@@ -23,7 +23,7 @@ DockRow {
     if (from < 0 || dockWindow.dropsOff) return from
     const p = dockWindow.along(mapFromItem(dockWindow.contentItem, dockWindow.dragAt.x, dockWindow.dragAt.y))
     // The plan is still the one from before the drag, but an app can have opened.
-    const count = Math.min(dockWindow.fit.pins, dockWindow.pins.length)
+    const count = Math.min(dockWindow.visiblePins, dockWindow.pins.length)
     return Math.max(0, Math.min(count - 1, Math.floor(p / dockWindow.cellSize)))
   }
   function shift(index) {
@@ -41,9 +41,9 @@ DockRow {
       required property string key
       // Among those that show, or -1.
       readonly property int place: row.dockWindow.pins.indexOf(key)
-      readonly property bool shown: place >= 0 && place < row.dockWindow.fit.pins
+      readonly property bool shown: place >= 0 && place < row.dockWindow.visiblePins
       readonly property bool hovered: mouse.containsMouse && shown && !row.dockWindow.dragging
-      onHoveredChanged: row.dockWindow.hoverIcon(hovered ? icon : null, row.dock.nameFor(key))
+      onHoveredChanged: if (hovered) row.dockWindow.hoverIcon(icon, row.dock.nameFor(key)); else row.dockWindow.leaveIcon(icon)
 
       // 0 gone, 1 in place, at the pace of an icon in ui/Section.qml: as an app
       // opens, one trades places with the other and the dock keeps its size.
@@ -81,24 +81,22 @@ DockRow {
         }
       }
 
-      // It is open on another display.
-      Rectangle {
-        readonly property int dot: row.dockWindow.spacing.dot
+      LaunchDot {
+        dockWindow: row.dockWindow
+        launching: row.dock.isLaunching(icon.key)
         readonly property real cross: row.dockWindow.leading ? row.dockWindow.indicatorMargin
-          : row.dockWindow.slotSize - row.dockWindow.indicatorMargin - dot
-        visible: icon.shown && row.dock.windows.some(function(w) { return w.key === icon.key })
-        x: row.vertical ? cross : Math.round((parent.width - dot) / 2)
-        y: row.vertical ? Math.round((parent.height - dot) / 2) : cross
-        width: dot
-        height: dot
-        radius: row.dock.radius > 0 ? dot / 2 : 0
-        color: row.dock.ink.text
+          : row.dockWindow.slotSize - row.dockWindow.indicatorMargin - width
+        visible: icon.shown && (launching || row.dock.windows.some(function(w) { return w.key === icon.key }))
+        x: row.vertical ? cross : Math.round((parent.width - width) / 2)
+        y: row.vertical ? Math.round((parent.height - height) / 2) : cross
       }
 
       IconMouse {
         id: mouse
         dockWindow: row.dockWindow
+        acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
         onPicked: row.dock.openPin(icon.key, row.dockWindow.monitorWs)
+        onNewWindow: row.dock.launch(icon.key)
         onMenu: row.dockWindow.menus.openPin(icon, icon.key)
         onDragged: function(at) { row.dockWindow.startDrag(at, icon.key, -1, -1) }
       }

@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
 import "../core/Agents.js" as Agents
+import "../core/Windows.js" as Windows
 
 // The coding agents in the open windows and what each is doing, from three
 // places: their hooks (hooks/agent-hook), the processes under a window, and T3
@@ -11,16 +12,27 @@ Item {
   id: agents
   required property var dock
   readonly property var config: dock.config
-  readonly property bool displayAwake: dock.displayAwake
+  readonly property bool awake: dock.displayAwake && !dock.sessionLocked
   // Nothing is looked for while no dock is out to show it. Once one is, that is
   // caught up on.
   readonly property bool seen: dock.dockShown
+  // Scans stop here. Remember whether one left any badges to maintain.
+  // A window closing can clear the scan during an ownership update.
+  property bool keepScanOwners: false
   onSeenChanged: if (seen) {
     agents.scanSoon(2000)
     agents.checkAgents()
+  } else {
+    keepScanOwners = hasHerdrWindow || Object.keys(procScan.procs).length > 0
+    rootsSettled.stop()
+    focusSettled.stop()
+    procScanSoon.stop()
+    procScanProc.cancel()
+    // The same terminal may have started an agent while out of sight.
+    procScanProc.recheck = true
+    aliveProc.cancel()
   }
   readonly property var mappedWindows: dock.mappedWindows
-  readonly property var windows: dock.windows
   function focusWindow(w) { dock.focusWindow(w) }
   Component.onCompleted: {
     if (agents.wantT3) t3Read.restart()
@@ -38,15 +50,32 @@ Item {
     agents.t3Scan = null
     agents._lastT3Json = ""
   }
-  // Build one ownership map per window update for hooks, badges and the scanner.
-  readonly property var procOwners: agents.displayAwake && (agents.config.agentStatus || agents.config.agentIcons)
-    ? Agents.agentOwners(agents.mappedWindows) : agents._emptyObj
-  readonly property var agentByWindow: agents.agentStatusActive ? Agents.agentWindows(agents.reports, agents.procOwners) : agents._emptyObj
+  // Reuse the map for hooks, badges and the scanner while the same windows
+  // have process IDs.
+  // Hidden docks still need owners for existing badges and pending actions.
+  // The first hook report also enables tracking before its badge is read.
+  readonly property var last: ({ processes: null, badges: {} })
+  readonly property var processes: {
+    const track = agents.awake
+      && (agents.seen || agents.keepScanOwners || agents.pendingAgentAction || Object.keys(agents.reports).length)
+      && (agents.config.agentStatus || agents.config.agentIcons)
+    return last.processes = track ? Agents.agentProcesses(agents.mappedWindows, last.processes) : null
+  }
+  readonly property var procOwners: processes ? processes.owners : agents._emptyObj
+  // A new window can steal a PID from a reported terminal. Recheck the
+  // mapping, but keep the badges if their addresses and states didn't change.
+  readonly property var agentByWindow: {
+    const next = agents.agentStatusActive && Object.keys(reports).length
+      ? Agents.agentWindows(reports, procOwners) : agents._emptyObj
+    if (!Windows.sameBadges(last.badges, next)) last.badges = next
+    return last.badges
+  }
   // Process/herdr scan and T3 Code threads kept separately so T3 Code is
   // purely event-driven on its SQLite WAL and non-T3 process scans back off
   // on idle.
   property var procScan: Agents.emptyAgentScan()
   property var t3Scan: null
+  readonly property var threads: Agents.threadSummary(t3Scan)
   property string _lastProcJson: ""
   property string _lastT3Json: ""
   readonly property var agentScan: ({
@@ -54,15 +83,24 @@ Item {
     herdr: agents.procScan.herdr || {},
     sessions: agents.procScan.sessions || {},
     stale: agents.procScan.stale,
-    t3: agents.t3Scan
+    threads: agents.threads
   })
-  readonly property var agentInfo: agents.displayAwake && (agents.config.agentStatus || agents.config.agentIcons)
-    ? Agents.agentInfo(agents.agentScan, agents.mappedWindows, agents.agentByWindow, agents.procOwners) : agents._emptyObj
+  // Most desktops have nothing to badge. Preserve the empty result when
+  // ordinary windows come and go, so each icon needn't ask again.
+  readonly property bool hasScans: !!t3Scan?.length || hasHerdrWindow || hasProcesses
+  readonly property bool hasData: hasScans || Object.keys(reports).length > 0
+  readonly property var agentInfo: {
+    if (!awake || !hasData || !(config.agentStatus || config.agentIcons)) return agents._emptyObj
+    // Hooks already identify their windows. Only a scan needs to join
+    // process and thread details to the entire list of clients.
+    if (!hasScans) return Agents.agentInfo(null, [], agentByWindow)
+    return Agents.agentInfo(agentScan, mappedWindows, agentByWindow, procOwners)
+  }
 
   // { agent, state, count, rows } of an icon's windows, with what the
   // settings turn off left out.
   function agentSummary(windows) {
-    if (!windows || !windows.length || (!agents.config.agentStatus && !agents.config.agentIcons))
+    if (!agents.hasData || !windows || !windows.length || (!agents.config.agentStatus && !agents.config.agentIcons))
       return Agents.EMPTY_AGENT
     var a = Agents.agentSummary(windows, agents.agentInfo)
     if (a === Agents.EMPTY_AGENT) return a
@@ -80,13 +118,13 @@ Item {
     return agents.config.agentStatus ? agents.agentSummary(windows).state : ""
   }
   function itemsAgentState(items) {
-    return agents.config.agentStatus ? Agents.itemsAgentState(items, agents.agentInfo) : ""
+    return agents.hasData && agents.config.agentStatus ? Agents.itemsAgentState(items, agents.agentInfo) : ""
   }
   // The menu and the periodic scan can both be old. Check the original
   // window now, then confirm the pane or thread with a fresh, scoped read.
   property var pendingAgentAction: null
   Connections {
-    target: agents.dock
+    target: agents.pendingAgentAction ? agents.dock : null
     // Anything else the user does with a window calls it off.
     function onActed() { agents.pendingAgentAction = null }
     function onActiveWsChanged() { agents.pendingAgentAction = null }
@@ -98,9 +136,8 @@ Item {
     if (!t3 && agents.procScan.herdr[owner.pid] !== row.session) return
     var args = t3 ? ["--t3-only", "--thread=" + JSON.stringify(row.id)]
       : Agents.agentScanArgs(agents.procOwners, true, false, owner.pid).concat(["--pane=" + row.pane])
-    var focused = agents.windows.find(function(w) { return w.focused })
     agents.pendingAgentAction = { row: row, owner: owner, ws: ws, t3: t3, owners: agents.procOwners,
-      focus: focused && focused.toplevel }
+      focus: agents.dock.focusedWindow && agents.dock.focusedWindow.toplevel }
     agentAction.submit(agents.agentCommand.concat(args))
   }
   Worker {
@@ -136,13 +173,13 @@ Item {
   }
 
   readonly property string agentScript: decodeURIComponent(Qt.resolvedUrl("../scripts/agents.py").toString().replace(/^file:\/\//, ""))
-  readonly property var agentCommand: ["timeout", "-k", "1", "5", "python3", "-BIS", agents.agentScript]
+  readonly property string agentTimeout: "5"
+  readonly property var agentCommand: ["timeout", "-k", "1", agentTimeout, "python3", "-BIS", agents.agentScript]
+  readonly property string idleScript: decodeURIComponent(Qt.resolvedUrl("../scripts/agents-idle.pl").toString().replace(/^file:\/\//, ""))
   readonly property string t3Dir: (Quickshell.env("T3CODE_HOME") || Quickshell.env("HOME") + "/.t3") + "/userdata"
-  readonly property bool hasT3Window: {
-    for (var i = 0; i < agents.windows.length; i++) if (Agents.isT3Code(agents.windows[i].key)) return true
-    return false
-  }
-  readonly property string procScanArgs: agents.displayAwake
+  readonly property bool hasT3Window: processes ? processes.hasT3
+    : agents.dock.windows.some(function(w) { return Agents.isT3Code(w.key) })
+  readonly property string procScanArgs: agents.awake && agents.seen
     ? Agents.agentScanArgs(agents.procOwners, agents.config.agentStatus, agents.config.agentIcons).join(" ") : ""
   onProcOwnersChanged: {
     var valid = Agents.mergeAgentScan(agents.procScan, null, null, agents.procOwners)
@@ -152,20 +189,52 @@ Item {
     agents.scanSoon(2000)
   }
   onProcScanArgsChanged: {
-    agents._procIdleStep = 0
-    if (agents.procScanArgs) agents.scanSoon(2000)
-    else {
+    if (agents.procScanArgs) {
+      // Wait out splash screens and short-lived dialogs. A continuous
+      // stream of changes must still give a new terminal its first scan.
+      var now = Date.now()
+      if (!rootsSettled.running) rootsSettled.deadline = now + 2000
+      if (now >= rootsSettled.deadline) rootsSettled.check()
+      else {
+        rootsSettled.interval = Math.min(400, rootsSettled.deadline - now)
+        rootsSettled.restart()
+      }
+    } else {
+      rootsSettled.stop()
       procScanSoon.stop()
-      procScanProc.submit(null)
+      procScanProc.cancel()
+      if (!agents.seen && agents.awake) return
+      procScanProc.scanned = ""
+      agents._procIdleStep = 0
       agents._procAfter = 0
       agents._lastProcJson = ""
       agents.procScan = Agents.emptyAgentScan()
     }
   }
+  Timer {
+    id: rootsSettled
+    property double deadline: 0
+    onTriggered: check()
+    function check() {
+      stop()
+      // A window that disappeared again may have left exactly the same
+      // roots. Invalidation of an existing agent tree schedules its own scan.
+      if (procScanProc.recheck || procScanProc.scanned !== agents.procScanArgs) {
+        agents._procIdleStep = 0
+        agents.scanSoon(2000)
+      }
+    }
+  }
 
   // T3 Code writes its database when something happens, so watch that.
-  readonly property bool agentStatusActive: agents.displayAwake && agents.config.agentStatus
+  readonly property bool agentStatusActive: agents.awake && agents.config.agentStatus
   readonly property bool wantT3: agents.agentStatusActive && agents.hasT3Window && agents.seen
+  // The last T3 window can close while the dock is hidden, when wantT3
+  // is already false. Never carry its menu over to a new instance.
+  onHasT3WindowChanged: if (!hasT3Window) {
+    agents._lastT3Json = ""
+    agents.t3Scan = null
+  }
   onWantT3Changed: {
     if (wantT3 && agents.t3Scan) agents.readT3()
     else if (wantT3) t3Read.start()
@@ -173,11 +242,7 @@ Item {
       t3Read.stop()
       t3Retry.stop()
       t3Retry.interval = 2000
-      t3ScanProc.submit(null)
-      if (!agents.config.agentStatus || !agents.hasT3Window) {
-        agents._lastT3Json = ""
-        agents.t3Scan = null
-      }
+      t3ScanProc.cancel()
     }
   }
   component Watched: FileView {
@@ -194,7 +259,7 @@ Item {
     onTriggered: agents.readT3()
   }
   function readT3() {
-    if (agents.wantT3) t3ScanProc.submit(agents.agentCommand.concat(["--t3-only"]), "threads")
+    if (agents.wantT3) t3ScanProc.request()
   }
   // A locked database or an interrupted query need not generate another
   // filesystem event. Keep the last good rows and retry even with a watcher.
@@ -205,40 +270,92 @@ Item {
   }
   Worker {
     id: t3ScanProc
-    stdout: StdioCollector { id: t3Data }
-    onDone: function(ok) {
+    // During a burst of writes, reuse the reader for a few snapshots.
+    // Keep the five-second process limit and allow time for the last query.
+    stdinEnabled: true
+    property double reuseUntil: 0
+    property bool reading: false
+    property bool again: false
+    function request() {
+      if (reading) { again = true; return }
+      releaseT3.stop()
+      reading = true
+      if (current && running && Date.now() < reuseUntil) write("\n")
+      else {
+        reuseUntil = Date.now() + 2800
+        submit(agents.agentCommand.concat(["--t3-only", "--burst"]))
+      }
+    }
+    function cancel() {
+      releaseT3.stop()
+      reading = again = false
+      submit(null)
+    }
+    stdout: SplitParser {
+      onRead: function(line) {
+        if (t3ScanProc.current && t3ScanProc.reading) t3ScanProc.receive(line)
+      }
+    }
+    onDone: if (reading) receive("")
+    function receive(txt) {
+      reading = false
       if (!agents.wantT3) return
-      var txt = ok ? t3Data.text : ""
       var parsed = txt && txt === agents._lastT3Json ? agents.t3Scan : Agents.parseT3Threads(txt)
       if (!parsed) {
-        if (!t3Retry.running) t3Retry.start()
+        var changed = again
+        cancel()
+        if (changed) Qt.callLater(agents.readT3)
+        else if (!t3Retry.running) t3Retry.start()
         return
       }
       t3Retry.stop()
       t3Retry.interval = 2000
-      agents._lastT3Json = txt
-      agents.t3Scan = parsed
+      if (parsed !== agents.t3Scan) {
+        agents._lastT3Json = txt
+        agents.t3Scan = parsed
+      }
+      if (again) { again = false; Qt.callLater(agents.readT3) }
+      else releaseT3.restart()
     }
   }
+  Timer { id: releaseT3; interval: 1500; onTriggered: t3ScanProc.cancel() }
 
   // Looked at when windows come or go. An agent can also start in a window that
   // is open already, but only where commands are typed: while such a window has
   // the focus, or an agent is known, look again now and then, less often as
   // nothing changes.
   property int _procIdleStep: 0
-  readonly property string focusedKey: {
-    var w = agents.windows.find(function(w) { return w.focused })
-    return w ? w.key : ""
-  }
+  readonly property string focusedKey: seen ? dock.focusedWindow?.key || "" : ""
   readonly property bool canStartAgent: {
-    var entry = agents.focusedKey ? agents.dock.entry(agents.focusedKey) : null
-    return !!entry && Array.from(entry.categories || []).some(function(c) {
-      return ["TerminalEmulator", "Development", "IDE", "TextEditor"].indexOf(c) >= 0
-    })
+    if (agents.focusedKey === "omarchy-terminal") return true
+    if (!agents.focusedKey) return false
+    const categories = agents.dock.entry(agents.focusedKey)?.categories
+    if (!categories) return false
+    for (let i = 0, n = categories.length; i < n; i++) {
+      const c = categories[i]
+      if (c === "TerminalEmulator" || c === "Development" || c === "IDE" || c === "TextEditor") return true
+    }
+    return false
   }
-  // Also on the way out of such a window, for an agent just started there.
-  onCanStartAgentChanged: { agents._procIdleStep = 0; agents.scanSoon(5000) }
-  readonly property bool poll: canStartAgent || hasHerdrWindow || Object.keys(agents.procScan.procs || {}).length > 0
+  // Check on entering and leaving a terminal, but skip intermediate windows
+  // crossed while cycling to the one the user wants.
+  onCanStartAgentChanged: if (seen) {
+    if (focusSettled.terminal === canStartAgent) focusSettled.stop()
+    else focusSettled.restart()
+  }
+  Timer {
+    id: focusSettled
+    interval: 400
+    property bool terminal: false
+    onTriggered: {
+      if (terminal === agents.canStartAgent) return
+      terminal = agents.canStartAgent
+      agents._procIdleStep = 0
+      agents.scanSoon(5000)
+    }
+  }
+  readonly property bool hasProcesses: Object.keys(agents.procScan.procs || {}).length > 0
+  readonly property bool poll: canStartAgent || hasHerdrWindow || hasProcesses
   property int _procAfter: 0
   readonly property bool hasHerdrWindow: Object.keys(agents.procScan.herdr || {}).length > 0
   readonly property bool herdrBusy: {
@@ -262,16 +379,31 @@ Item {
       return
     }
     agents._procAt = Date.now()
+    rootsSettled.stop()
+    // A scan that already covers the current focus also settles it.
+    focusSettled.stop()
+    focusSettled.terminal = agents.canStartAgent
+    procScanProc.requested = agents.procScanArgs
     procScanProc.owners = agents.procOwners
     procScanProc.statusEnabled = agents.config.agentStatus
     procScanProc.iconsEnabled = agents.config.agentIcons
-    procScanProc.submit(agents.agentCommand.concat(["--after=" + agents._procAfter], agents.procScanArgs.split(" ")))
+    // The probe re-reads every current root and its window boundaries, even
+    // after a reveal or a change of windows. Never shortcut a rotating scan.
+    var command = agents.agentCommand
+    var check = procScanProc.idleCheck
+    const args = agents.procScanArgs.split(" ")
+    const skip = args.indexOf("--skip")
+    const roots = (skip < 0 ? args.length : skip) - (args[0].startsWith("--") ? 1 : 0)
+    if (check && agents._lastProcJson && !agents._procAfter && !agents.hasProcesses && !agents.hasHerdrWindow
+        && roots <= check.maxRoots)
+      command = ["perl", "-f", agents.idleScript, "/proc", check.hosts, check.leaves, agents.agentScript, agents.agentTimeout]
+    procScanProc.submit(command.concat(["--idle-hint", "--after=" + agents._procAfter], args))
   }
   // Soon, but `apart` ms after the last one, however much windows come, go or
   // take turns.
   property double _procAt: 0
   function scanSoon(apart) {
-    if (!agents.procScanArgs) return
+    if (!agents.seen || !agents.procScanArgs) return
     var wait = Math.max(250, apart - (Date.now() - agents._procAt))
     if (procScanSoon.running && procScanSoon.due <= Date.now() + wait) return
     procScanSoon.due = Date.now() + wait
@@ -281,7 +413,11 @@ Item {
   Timer {
     id: procScanSoon
     property double due: 0
-    onTriggered: agents.runProcScan()
+    onTriggered: {
+      // A change-triggered scan does the periodic check's work too.
+      if (procScanTimer.running) procScanTimer.restart()
+      agents.runProcScan()
+    }
   }
   Timer {
     id: procScanTimer
@@ -292,24 +428,44 @@ Item {
   }
   Worker {
     id: procScanProc
-    property var owners
+    property string requested: ""
+    property string scanned: ""
+    property bool recheck: false
+    property var idleCheck: null
+    // Only the pending scan needs the original window handles.
+    property var owners: null
+    function cancel() { owners = null; submit(null) }
     property bool statusEnabled
     property bool iconsEnabled
     stdout: StdioCollector { id: procData }
     onDone: function(ok) {
-      if (!ok || !agents.procScanArgs || statusEnabled !== agents.config.agentStatus || iconsEnabled !== agents.config.agentIcons) return
+      const original = owners
+      owners = null
+      if (!agents.procScanArgs || statusEnabled !== agents.config.agentStatus || iconsEnabled !== agents.config.agentIcons) return
+      if (!ok) {
+        // If the shortcut itself fails, try the scanner directly.
+        if (idleCheck) { idleCheck = null; agents.scanSoon(0) }
+        return
+      }
       var txt = procData.text
-      if (txt && txt === agents._lastProcJson) {
-        if (!agents.hasHerdrWindow && agents._procIdleStep < 3) agents._procIdleStep++
+      if (txt === "idle" || (txt && txt === agents._lastProcJson)) {
+        // New terminals get the initial interval even if they are all idle.
+        if (scanned !== requested) agents._procIdleStep = 0
+        else if (!agents.hasHerdrWindow && agents._procIdleStep < 3) agents._procIdleStep++
+        scanned = requested
+        recheck = false
         return
       }
       var scan = Agents.parseAgentScan(txt)
       if (!scan) return
+      idleCheck = scan.idleCheck
+      scanned = requested
+      recheck = false
       agents._procIdleStep = 0
       agents._procAfter = scan.after
-      agents.procScan = Agents.mergeAgentScan(agents.procScan, scan, owners, agents.procOwners)
+      agents.procScan = Agents.mergeAgentScan(agents.procScan, scan, original, agents.procOwners)
       // A repeated failure must still expire the previous snapshot.
-      agents._lastProcJson = owners === agents.procOwners && !Object.keys(agents.procScan.stale).length ? txt : ""
+      agents._lastProcJson = original === agents.procOwners && !Object.keys(agents.procScan.stale).length ? txt : ""
     }
   }
 
@@ -323,24 +479,34 @@ Item {
       if (!(report.session in next) && Object.keys(next).length >= 128) return
       next[report.session] = { state: report.state, pids: report.pids, updated: Date.now() }
     }
-    // A terminal whose PID has not arrived can still be the nearest
-    // owner. Let the refresh resolve it before acknowledging its parent.
-    var focused = report.state === "done" && agents.agentStatusActive
-      && !agents.windows.some(function(w) { return w.pid === 0 })
-      && agents.windows.find(function(w) { return w.focused })
-    agents.reports = focused ? Agents.acknowledgeAgents(next, agents.mappedWindows, focused.address) : next
-    // A new terminal's pid shows in Hyprland's data only after a refresh.
-    if (agents.agentStatusActive) Hyprland.refreshToplevels()
+    agents.reports = report.state === "done" ? agents.acknowledgeFocused(next) : next
+    // Once the terminal's PID is known, further hook events need no
+    // compositor round trip.
+    if (agents.agentStatusActive && agents.seen && agents.missingPid()) Hyprland.refreshToplevels()
   }
 
   // "done" has been seen once its window is in focus: the badge goes.
-  onWindowsChanged: {
-    var focused = agents.windows.find(function(w) { return w.focused })
+  // Until a new terminal's PID arrives it may still be the nearest owner.
+  function missingPid() { return agents.dock.windows.some(function(w) { return w.pid === 0 }) }
+  function acknowledgeFocused(reports) {
+    if (!agents.agentStatusActive || !Object.keys(reports).length || agents.missingPid()) return reports
+    var focused = agents.dock.focusedWindow
+    return focused && focused.address ? Agents.acknowledgeAgents(reports, agents.dock.mappedWindows, focused.address) : reports
+  }
+  // A completion still follows focus when the dock is tucked away. Other
+  // hook reports need no work when the user switches windows.
+  readonly property bool hasCompletion: agentStatusActive && Object.keys(reports).some(k => reports[k].state === "done")
+  Connections {
+    target: agents.hasCompletion || agents.pendingAgentAction ? agents.dock : null
+    function onFocusedWindowChanged() { agents.checkFocus() }
+    function onWindowsChanged() { agents.checkFocus() }
+  }
+  function checkFocus() {
+    var focused = agents.dock.focusedWindow
     if (agents.pendingAgentAction && agents.pendingAgentAction.focus !== (focused && focused.toplevel))
       agents.pendingAgentAction = null
-    // The old badge map can still reflect a shared or missing PID here.
-    if (!focused || !focused.address || !agents.agentStatusActive || !Object.keys(agents.reports).length) return
-    var next = Agents.acknowledgeAgents(agents.reports, agents.mappedWindows, focused.address)
+    if (!agents.hasCompletion) return
+    var next = agents.acknowledgeFocused(agents.reports)
     if (next !== agents.reports) agents.reports = next
   }
 
@@ -348,16 +514,18 @@ Item {
   // dropped: its own process is the first pid it reported.
   onAgentStatusActiveChanged: {
     if (!agents.agentStatusActive) {
-      aliveProc.submit(null)
+      aliveProc.cancel()
       agentAction.submit(null)
       agents.pendingAgentAction = null
     } else if (Object.keys(agents.reports).length) {
-      Hyprland.refreshToplevels()
+      // A terminal can retain focus all the way through a lock or sleep.
+      agents.reports = agents.acknowledgeFocused(agents.reports)
       agents.checkAgents()
     }
   }
   function checkAgents() {
     if (!agents.agentStatusActive || !agents.seen || !Object.keys(agents.reports).length) return
+    if (agents.missingPid()) Hyprland.refreshToplevels()
     var now = Date.now()
     var expired = Object.keys(agents.reports).filter(function(k) { return now - agents.reports[k].updated > 86400000 })
     if (expired.length) {
@@ -380,10 +548,13 @@ Item {
 
   Worker {
     id: aliveProc
-    property var checked
+    property var checked: null
+    function cancel() { checked = null; submit(null) }
     stdout: StdioCollector { id: aliveData }
     onDone: function(ok) {
-      if (ok && agents.agentStatusActive) agents.reports = Agents.pruneAgentReports(agents.reports, checked, aliveData.text)
+      const original = checked
+      checked = null
+      if (ok && agents.agentStatusActive) agents.reports = Agents.pruneAgentReports(agents.reports, original, aliveData.text)
     }
   }
 }

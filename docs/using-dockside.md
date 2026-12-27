@@ -13,6 +13,7 @@ Each workspace with an open app shows its number and its apps. The one you are o
 | Rest the pointer on a workspace | It opens out, and a live picture of it appears. Click a window in the picture to go to it. |
 | Click a workspace’s number or its stack | You go there. |
 | Click an app | Its window comes forward. Click again for its next window. |
+| Middle-click an app | It launches again on the current workspace. An extra dot shows while it starts. A single-window app may bring its existing window forward. |
 | Drag an app onto another workspace | Its windows move there. |
 | Drag a workspace’s number | The whole workspace moves, and the others make room. |
 
@@ -30,11 +31,15 @@ Each workspace with an open app shows its number and its apps. The one you are o
 
 Right-click an app and choose **Keep in dock**. While it isn’t open, it has a place at the front, next to the apps button, and the place is the same on every workspace. Once it is open, you see it on its workspace instead.
 
-- Click it to start it on the workspace you are on.
+You can also keep an app straight from Omarchy’s app grid. Right-click it and choose **Keep in Dock**, or drag it onto Dockside. A line shows where it will go. **Remove from Dock** in that grid takes it off Dockside. Each dock keeps its own list.
+
+- Click it to start it on the workspace you are on. A colored dot shows while it starts, for up to ten seconds.
 - Drag it along the row to change its place, or off the dock to remove it. **Keep in dock** in its menu removes it too, also while the app is open.
 - With more than one display, an app that is open on another one stays at the front, with a dot. A click goes to it.
 
 You can keep up to 24 apps. One you uninstall disappears from the dock, and is back when you install it again.
+
+As in Omarchy, if you keep **Terminal** or **Browser**, that icon groups the windows of apps in that category. Keep a particular terminal or browser as well to give it its own icon. A left click always cycles through the windows in the group, even for a launcher that opens a new window on every click in Omarchy’s dock.
 
 An app’s menu also lists its windows by name. You can go to one, open a new one, or minimize and close them.
 
@@ -80,7 +85,9 @@ An open folder shows up to 120 files. **Open in Files** has them all. You can dr
 
 The first button opens the app launcher. That is Hatchway, Deck’s optional launcher, if you have it, or else Omarchy’s own. It can open the Omarchy menu instead, or be hidden. `omarchy-shell dockside apps` opens the launcher either way, and you can [give it a key](setup.md#a-key-for-the-launcher).
 
-Right-click the button, or an empty part of the dock, to move the dock to another edge, turn smart hiding on or off, or open the settings.
+Drag the apps button toward another edge to move the dock. An outline shows where it will land. The edge with Omarchy’s bar stays free.
+
+Right-click the button or an empty part of the dock to choose an edge, turn smart hiding on or off, or open the settings.
 
 ## Hiding
 

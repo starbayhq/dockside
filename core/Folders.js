@@ -128,11 +128,12 @@ function parseListing(text, dir, limit) {
 }
 
 // Thumbnail availability can change between scans of the same files.
+function sameFolderEntry(a, b) {
+  return a === b || !!a && !!b && a.path === b.path && a.dir === b.dir && a.size === b.size && a.key === b.key
+}
+
 function sameFolderRows(before, after) {
-  return before.length === after.length && before.every(function(e, i) {
-    var next = after[i]
-    return e.path === next.path && e.dir === next.dir && e.size === next.size && e.key === next.key
-  })
+  return before.length === after.length && before.every(function(e, i) { return sameFolderEntry(e, after[i]) })
 }
 
 function previewCommand(script, folder, args, look) {

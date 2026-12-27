@@ -10,6 +10,12 @@ const display = name => ({ name, width: 1920, height: 1080, lastIpcObject: { sol
 const empty = { requests: {}, urgent: {}, nextAt: 0 }
 const a = { address: "0xa" }, b = { address: "0xb" }
 
+test("attention follows the active handle when two windows still report focus", () => {
+  const both = [a, b].map(w => ({ ...w, focused: true }))
+  const pending = Windows.updateAttention(empty, both, 0, "urgent", "a", both[1])
+  assert.deepEqual(Windows.updateAttention(pending, both, 150, undefined, undefined, both[1]).urgent, { "0xa": "pulse" })
+})
+
 test("nextWindow cycles from the focused window", () => {
   const list = [win("a", 1), win("a", 1, { focused: true, address: "f" }), win("a", 1, { address: "z" })]
   assert.equal(Windows.nextWindow(list).address, "z")
@@ -21,6 +27,10 @@ test("the focus bar follows window order and shares the last dot of many", () =>
   const marks = (count, focus) => Windows.windowMarks(Array.from({ length: count }, (_, i) => win("a", 1, { focused: i === focus })))
   const cases = [[0, -1, 0, -1], [2, -1, 2, -1], [3, 0, 3, 0], [3, 1, 3, 1], [3, 2, 3, 2], [5, 4, 3, 2]]
   for (const [windows, focus, count, bar] of cases) assert.deepEqual(marks(windows, focus), { count, bar })
+  const hidden = { get focused() { assert.fail("a hidden icon watched focus") } }
+  assert.deepEqual(Windows.windowMarks([hidden], true), { count: 1, bar: -1 })
+  assert.equal(Windows.windowMarks([hidden], true), marks(1, -1))
+  assert.equal(marks(3, 2), marks(5, 4))
 })
 
 test("minimized windows go back where they came from", () => {
@@ -81,6 +91,52 @@ test("urgency survives a switch to an empty workspace until Wayland clears the o
   }
 })
 
+test("focus bookkeeping leaves the icon badges alone until there is an urgent window", () => {
+  const switched = Windows.updateAttention(empty, [{ ...a, focused: true }, b], 0, "activewindowv2", "b")
+  assert.equal(switched.focus, b.address)
+  assert.equal(switched.urgent, empty.urgent)
+  const caughtUp = Windows.updateAttention(switched, [a, { ...b, focused: true }], 1)
+  assert.equal(caughtUp.focus, undefined)
+  assert.equal(caughtUp.urgent, empty.urgent)
+  const pending = Windows.updateAttention(caughtUp, [a, b], 2, "urgent", "a")
+  assert.equal(pending.urgent, empty.urgent)
+  assert.equal(Windows.updateAttention(pending, [a, b], 152).urgent[a.address], "pulse")
+})
+
+test("an unrelated focus change or pending request leaves existing badges alone", () => {
+  const c = { address: "0xc" }
+  const windows = [a, b, c]
+  const pending = Windows.updateAttention(empty, windows, 0, "urgent", "a")
+  const pulsing = Windows.updateAttention(pending, windows, 150)
+  const focused = Windows.updateAttention(pulsing, windows, 200, undefined, undefined, b)
+  assert.equal(focused.urgent, pulsing.urgent)
+  const second = Windows.updateAttention(focused, windows, 300, "urgent", "c", b)
+  assert.equal(second.urgent, pulsing.urgent)
+  assert.equal(second.nextAt, 450)
+  const both = Windows.updateAttention(second, windows, 450)
+  assert.deepEqual(both.urgent, { "0xa": "pulse", "0xc": "pulse" })
+  const seen = Windows.updateAttention(both, windows, 500, "activewindowv2", "c", c)
+  assert.deepEqual(seen.urgent, { "0xa": "pulse" })
+  const steady = Windows.updateAttention(seen, windows, 4950)
+  assert.deepEqual(steady.urgent, { "0xa": "steady" })
+  assert.equal(Windows.updateAttention(steady, windows, 5100, undefined, undefined, b).urgent, steady.urgent)
+  assert.deepEqual(Windows.updateAttention(steady, windows, 5200, undefined, undefined, a), empty)
+})
+
+test("simultaneous requests check each window once, even with a duplicate and a missing address", () => {
+  let reads = 0
+  const windows = Array.from({ length: 128 }, (_, i) => ({
+    get address() { reads++; return "0x" + i.toString(16) }
+  }))
+  const requests = { "0x1": 0, "0x2": 0, "0x7f": 0, "0xff": 0 }
+  const state = { requests, urgent: {}, nextAt: 150 }
+  windows.unshift(windows[1], windows[1])
+  const next = Windows.updateAttention(state, windows, 150, undefined, undefined, { address: "0x2" })
+  assert.deepEqual(next.urgent, { "0x1": "pulse", "0x7f": "pulse" })
+  assert.equal(next.nextAt, 4950)
+  assert.ok(reads <= windows.length)
+})
+
 test("a raw focus switch protects urgency while Wayland still marks the old window active", () => {
   const lagging = [{ ...a, focused: true }, b]
   const settled = [a, { ...b, focused: true }]
@@ -135,6 +191,17 @@ test("each window pulses for four cycles then stays marked until seen or gone", 
   assert.equal(Windows.windowUrgency(windows, state.urgent), "steady")
   assert.equal(Windows.itemsUrgent([{ windows }], state.urgent), true)
   assert.deepEqual(Windows.updateAttention(state, [{ ...a, focused: true }], 5100), empty)
+})
+
+test("edge coverage skips other workspaces and displays, including during monitor changes", () => {
+  const area = { x: 0, y: 0, width: 1000, height: 800 }
+  const monitor = {}
+  const here = { ws: 2, monitor, at: [0, 0], size: [500, 800] }
+  const covered = windows => Windows.coversEdge(windows, area, "bottom", 80, 2, monitor)
+  const elsewhere = [{ ...here, ws: 1 }, { ...here, monitor: {} }]
+  assert.equal(covered(elsewhere), false)
+  assert.equal(covered([...elsewhere, { ...here, monitor: null }]), true)
+  assert.equal(covered([here, { get ws() { assert.fail("already covered") } }]), true)
 })
 
 test("coversEdge sees only windows that reach the strip", () => {

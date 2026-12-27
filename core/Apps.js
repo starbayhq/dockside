@@ -159,6 +159,25 @@ function create(desktop) {
   }
 }
 
+// Omarchy's Terminal and Browser entries launch a different desktop app.
+// A kept launcher stands for those windows, unless the app has its own pin.
+// Keep the desktop lookup cache when pins change.
+function withPins(desktop, resolve, pins) {
+  var terminal = pins.includes("omarchy-terminal")
+  var browser = pins.includes("omarchy-browser")
+  if (!terminal && !browser) return resolve
+  return function(appId) {
+    var key = resolve(appId)
+    if (pins.includes(key)) return key
+    var entry = desktop.byId(key)
+    if (!entry) return key
+    var categories = entry.categories || []
+    if (terminal && categories.indexOf("TerminalEmulator") >= 0) return "omarchy-terminal"
+    if (browser && categories.indexOf("WebBrowser") >= 0) return "omarchy-browser"
+    return key
+  }
+}
+
 // Names an app's icon may go by in an Omarchy icon set, best first: its own
 // icon, then its id and the id's last part, lowercased, as the sets name
 // apps ("com.t3tools.T3Code" is drawn as "t3code").

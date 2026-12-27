@@ -108,8 +108,45 @@ test("sort before limiting, with natural names, folder-first kinds and date tie 
   assert.deepEqual(scan("modified").items.slice(2, 5).map(x => x.name), ["file1.txt", "file2.txt", "file160.txt"])
 })
 
+test("date scans keep a bounded selection even when an entire batch ties", t => {
+  const { dir, run } = fixture(t)
+  // Supply the entries in a known order, including late arrivals on both
+  // sides of the cutoff. Count retained entries without relying on RSS.
+  run(["python3", "-BES", "-c", `import contextlib, runpy, sys, types, weakref
+read = runpy.run_path(sys.argv[1])["listing"]
+settings = read.__globals__
+live = weakref.WeakSet()
+class Entry:
+    def __init__(self, n, stamp):
+        self.name = f"part2-file{n}.txt"
+        self.stamp = stamp
+        live.add(self)
+    def is_symlink(self):
+        return False
+    def stat(self):
+        return types.SimpleNamespace(st_mode=0o040755, st_size=0, st_mtime_ns=self.stamp)
+def entries():
+    # Several batches share a date. The newest file is encountered last.
+    for i in range(2000, 0, -1):
+        yield Entry(i, 100)
+        assert len(live) <= settings["DATE_BATCH"] + limit
+    yield Entry(0, 90)
+    yield Entry(2001, 101)
+settings["posix"] = types.SimpleNamespace(environ={}, scandir=lambda _: contextlib.nullcontext(entries()))
+for limit in (3, 120):
+    result = read(sys.argv[2], "modified", limit)
+    assert not result["failed"] and not result["partial"] and result["count"] == 2002
+    assert [item["name"] for item in result["items"]] == ["part2-file2001.txt"] + [f"part2-file{i}.txt" for i in range(1, limit)]
+settings["MAX_SCAN"] = 1500
+result = read(sys.argv[2], "modified", 3)
+assert result["partial"] and result["count"] == 1500
+assert [item["name"] for item in result["items"]] == [f"part2-file{i}.txt" for i in (501, 502, 503)]
+`, list, dir])
+})
+
 test("LC_COLLATE preserves Polish letters and numeric order, including date ties", t => {
   const { dir, env, scan } = fixture(t)
+  if (process.env.LOCPATH) env.LOCPATH = process.env.LOCPATH
   env.LC_COLLATE = "pl_PL.UTF-8"
   if (spawnSync("python3", ["-BES", "-c", 'import locale; locale.setlocale(locale.LC_COLLATE, "")'], { env }).status)
     return t.skip("requires pl_PL.UTF-8")
@@ -121,8 +158,8 @@ test("LC_COLLATE preserves Polish letters and numeric order, including date ties
   }
   for (const sort of ["name", "modified", "kind"])
     assert.deepEqual(scan(sort).items.map(e => e.name), names)
-  assert.deepEqual(scan("name", 3).items.map(e => e.name), names.slice(0, 3))
-  assert.deepEqual(scan("kind", 3).items.map(e => e.name), names.slice(0, 3))
+  for (const sort of ["name", "modified", "kind"])
+    assert.deepEqual(scan(sort, 3).items.map(e => e.name), names.slice(0, 3))
   env.LC_COLLATE = "no_such_locale"
   assert.deepEqual(scan("name").items.map(e => e.name).filter(s => s.startsWith("zapis")), ["zapis2", "zapis10"])
 })

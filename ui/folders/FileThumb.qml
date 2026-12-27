@@ -42,6 +42,6 @@ Item {
   Lazy {
     wanted: thumb.corner > 0 && thumb.pictured && image.status === Image.Ready && GraphicsInfo.api !== GraphicsInfo.Software
     file: Qt.resolvedUrl("RoundedMask.qml")
-    values: ({ target: image, corner: Qt.binding(function() { return thumb.corner }) })
+    values: ({ target: image, owner: thumb })
   }
 }

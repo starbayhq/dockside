@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import qs.Commons
 import ".."
@@ -103,26 +104,30 @@ Item {
   // The file under the pointer, for Quick Look; and the file shown there.
   property var hoveredEntry: null
   property var lookEntry: null
-  // While Quick Look is open it follows the pointer to the next file.
-  onHoveredEntryChanged: if (lookEntry && hoveredEntry) lookEntry = hoveredEntry
-  // Replacing a JS array resets both views to the top. Keep their delegates
-  // and pointer state for cache-only updates. Images read the latest scan.
+  // Both views use a count so a new scan of a full page can reuse the
+  // visible delegates. Thumbnail-only changes leave the rows alone.
   property var rows: []
   property var liveEntries: []
   onEntriesChanged: {
     liveEntries = entries
     if (Folders.sameFolderRows(rows, entries)) return
-    rows = entries
     hoveredEntry = null
+    rows = entries
+    if (gridView && gridView.count) gridView.positionViewAtBeginning()
+    if (listView && listView.count) listView.positionViewAtBeginning()
     if (lookEntry) {
       const updated = entries.find(function(e) { return e.path === pop.lookEntry.path })
       // Symlinks and directories have no preview key, but their metadata can change.
-      if (!updated || updated.key !== lookEntry.key || updated.dir !== lookEntry.dir || updated.size !== lookEntry.size)
-        lookEntry = updated || null
+      if (!Folders.sameFolderEntry(updated, lookEntry)) lookEntry = updated || null
     }
   }
   function hover(entry, on) {
-    if (on) pop.hoveredEntry = entry
+    if (on) {
+      pop.hoveredEntry = entry
+      // Quick Look follows a moving pointer. A rescan alone keeps the
+      // preview on the same path, even when its row moves.
+      if (pop.lookEntry) pop.lookEntry = entry
+    }
     else if (pop.hoveredEntry === entry) pop.hoveredEntry = null
   }
 
@@ -183,10 +188,14 @@ Item {
     id: mouse
     property var entry: null
     signal picked()
-    readonly property string path: entry ? entry.path : ""
-    property string pressedPath: ""
-    onPressed: pressedPath = path
-    onClicked: if (path === pressedPath) picked()
+    // A download can replace a file without changing its path.
+    property var pressedEntry
+    onPressed: pressedEntry = entry
+    onEntryChanged: {
+      if (!Folders.sameFolderEntry(entry, pressedEntry)) pressedEntry = undefined
+      if (containsMouse) pop.hoveredEntry = entry
+    }
+    onClicked: if (pressedEntry !== undefined && Folders.sameFolderEntry(entry, pressedEntry)) picked()
     // The FileThumb the drag shows.
     property Item thumb: null
     property size dragSize: Qt.size(pop.dockWindow.iconSize, pop.dockWindow.iconSize)
@@ -208,7 +217,7 @@ Item {
       target: null
       enabled: !!mouse.entry
       onActiveChanged: {
-        const take = active && mouse.path === mouse.pressedPath
+        const take = active && Folders.sameFolderEntry(mouse.entry, mouse.pressedEntry)
         if (take) pop.carry()
         mouse.carried = take
       }
@@ -282,7 +291,7 @@ Item {
               files: pop.files
               cache: false
               scale: bladeMouse.containsMouse ? 1.08 : 1
-              Behavior on scale { NumberAnimation { duration: pop.dock.duration(100) } }
+              Behavior on scale { enabled: pop.dock.animates; ScaleAnimator { duration: pop.dock.duration(100) } }
             }
             Label {
               anchors.centerIn: parent
@@ -438,11 +447,11 @@ Item {
       clip: true
       boundsBehavior: Flickable.StopAtBounds
       cacheBuffer: 0
-      model: card.visible && card.grid ? pop.rows : []
+      model: card.visible && card.grid ? pop.rows.length : 0
       delegate: Rectangle {
         id: cell
         required property int index
-        required property var modelData
+        readonly property var entry: pop.rows[index] || null
         readonly property bool selected: cellMouse.containsMouse
         width: card.cell
         height: card.cellH
@@ -450,7 +459,7 @@ Item {
         color: selected ? Look.selectedBackground : "transparent"
         FileThumb {
           id: cellIcon
-          entry: pop.liveEntries[cell.index] || cell.modelData
+          entry: pop.liveEntries[cell.index] || cell.entry
           files: pop.files
           cache: false
           anchors.horizontalCenter: parent.horizontalCenter
@@ -469,15 +478,16 @@ Item {
           maximumLineCount: 2
           elide: Text.ElideRight
           size: Style.font.bodySmall
-          text: Folders.fileLabel(cell.modelData.name)
+          text: cell.entry ? Folders.fileLabel(cell.entry.name) : ""
           color: cell.selected ? Look.selectedForeground : Look.foreground
         }
         FileMouse {
           id: cellMouse
           anchors.fill: parent
-          entry: cell.modelData
+          entry: cell.entry
+          enabled: !!entry
           thumb: cellIcon
-          onPicked: pop.open(cell.modelData)
+          onPicked: pop.open(cell.entry)
         }
       }
     }
@@ -492,11 +502,11 @@ Item {
       clip: true
       boundsBehavior: Flickable.StopAtBounds
       cacheBuffer: 0
-      model: card.visible && !card.grid ? pop.rows : []
+      model: card.visible && !card.grid ? pop.rows.length : 0
       delegate: Rectangle {
         id: line
         required property int index
-        required property var modelData
+        readonly property var entry: pop.rows[index] || null
         readonly property bool selected: lineMouse.containsMouse
         width: listView.width
         height: card.rowH
@@ -504,7 +514,7 @@ Item {
         color: selected ? Look.selectedBackground : "transparent"
         FileThumb {
           id: lineIcon
-          entry: pop.liveEntries[line.index] || line.modelData
+          entry: pop.liveEntries[line.index] || line.entry
           files: pop.files
           cache: false
           x: Look.px(10)
@@ -518,15 +528,16 @@ Item {
           anchors.verticalCenter: parent.verticalCenter
           width: parent.width - x - Look.px(10)
           elide: Text.ElideMiddle
-          text: Folders.fileLabel(line.modelData.name)
+          text: line.entry ? Folders.fileLabel(line.entry.name) : ""
           color: line.selected ? Look.selectedForeground : Look.foreground
         }
         FileMouse {
           id: lineMouse
           anchors.fill: parent
-          entry: line.modelData
+          entry: line.entry
+          enabled: !!entry
           thumb: lineIcon
-          onPicked: pop.open(line.modelData)
+          onPicked: pop.open(line.entry)
         }
       }
     }

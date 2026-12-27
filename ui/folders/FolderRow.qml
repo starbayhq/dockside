@@ -12,10 +12,10 @@ DockRow {
 
   Repeater {
     id: folders
-    model: row.dockWindow.dock.config.folders
-    delegate: FolderIcon {
-      dockWindow: row.dockWindow
-      visible: index < row.dockWindow.fit.folders
-    }
+    // Normalizing any setting makes a new array. Keep the stack readers and
+    // directory watches alive until the folder settings themselves change.
+    readonly property string settings: JSON.stringify(row.dockWindow.dock.config.folders)
+    model: JSON.parse(settings)
+    delegate: FolderIcon { dockWindow: row.dockWindow }
   }
 }

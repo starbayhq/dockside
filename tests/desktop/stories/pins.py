@@ -21,7 +21,9 @@ for p in foots: p.kill()
 until(front, ["foot", "nvim"]); until(drawn, 2); away(); sleep(.5); picture("closed")
 click(place(1)); until(asked); away()
 assert len(asked()) == 1 and asked()[0].startswith("uwsm-app ") and "nvim" in asked()[0] and front() == ["foot", "nvim"]
+assert shows("LaunchDot", launching=True)
 nvim = window("nvim", 4); until(front, ["foot"]); until(drawn, 1); assert len(rects("AppIcon", key="nvim")) == 1
+assert not shows("LaunchDot", launching=True)
 
 # Minimized, it is among the minimized ones, and back at the front when it is closed there.
 goto(2); ipc("minimize"); until(lambda: shows("MinimizedTile", app="btop")); assert front() == ["foot"]
@@ -29,6 +31,10 @@ open_menu(spot("MinimizedTile", app="btop")); click(text("Close")); until(front,
 
 # Its menu closes when the app opens meanwhile, and lists the way to take it off when it is on its workspace.
 away(); open_menu(place(1)); text("Open"); foot = window("foot", 1); until(menu, False); until(front, ["btop"])
+# The pin is still shrinking as the new window grows into its row.
+# Wait for the row to recenter before aiming the next right click.
+away()
+until(lambda: fits() and run("dock.dockWindows[0].centering === 1") and not shows("Section", ws=1, changing=True))
 open_menu(app("foot")); text("Keep in dock"); key("Escape"); until(menu, False); foot.kill()
 
 # Dragged along the row, past one that is open, and off the dock.

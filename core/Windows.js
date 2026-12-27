@@ -90,9 +90,19 @@ function nextWindow(list) {
 
 // The marks under an icon, one per window up to three, in nextWindow's order.
 // `bar` is the focused window's mark, -1 when none has the focus.
-function windowMarks(windows) {
+// Reuse the ten possible results. Folding a row often leaves every mark
+// unchanged and shouldn't invalidate the bindings of all its dots.
+var marks = [[], [], [], []]
+function windowMarks(windows, hidden) {
   var count = Math.min(windows.length, 3)
-  return { count: count, bar: Math.min(windows.findIndex(function(w) { return w.focused }), count - 1) }
+  var bar = -1
+  if (!hidden) {
+    for (var i = 0; i < windows.length; i++) {
+      if (windows[i].focused) { bar = Math.min(i, count - 1); break }
+    }
+  }
+  if (!marks[count][bar + 1]) marks[count][bar + 1] = Object.freeze({ count: count, bar: bar })
+  return marks[count][bar + 1]
 }
 
 // An app's windows as the rows of its menu. Titles are read only now: they
@@ -105,16 +115,19 @@ function windowChoices(windows) {
 }
 
 // Intersect the selected edge strip with windows in logical layout coordinates.
-function coversEdge(windows, area, edge, depth) {
+function coversEdge(windows, area, edge, depth, ws, monitor) {
   var x = area.x, y = area.y, right = x + area.width, bottom = y + area.height
   if (edge === "left") right = Math.min(right, x + depth)
   else if (edge === "right") x = Math.max(x, right - depth)
   else if (edge === "top") bottom = Math.min(bottom, y + depth)
   else y = Math.max(y, bottom - depth)
-  return windows.some(function(w) {
-    return !!w.at && !!w.size && w.at[0] + w.size[0] > x && w.at[0] < right
-      && w.at[1] + w.size[1] > y && w.at[1] < bottom
-  })
+  for (var i = 0; i < windows.length; i++) {
+    var w = windows[i]
+    if (ws !== undefined && (w.ws !== ws || (w.monitor && w.monitor !== monitor))) continue
+    if (w.at && w.size && w.at[0] + w.size[0] > x && w.at[0] < right
+        && w.at[1] + w.size[1] > y && w.at[1] < bottom) return true
+  }
+  return false
 }
 
 function scratchpadOpen(monitor) {
@@ -128,22 +141,39 @@ function clip(s, n) {
   return s.length > n ? s.slice(0, n - 1) + "…" : s
 }
 
+function sameBadges(before, after) {
+  for (var address in before) if (before[address] !== after[address]) return false
+  for (var added in after) if (!(added in before)) return false
+  return true
+}
+
+function attentionAddress(event, data) {
+  if (event === "activewindowv2" && data === "") return "none"
+  if (!data) return ""
+  // Hyprland normally supplies lowercase hex without the prefix.
+  if (/^[0-9a-f]+$/.test(data)) return "0x" + data
+  var hex = String(data).trim().replace(/^0x/i, "").toLowerCase()
+  return /^[0-9a-f]+$/.test(hex) ? "0x" + hex : ""
+}
+
+// IPC can precede Wayland deactivating the old client. An empty workspace
+// is an explicit change ("none"), distinct from an absent or invalid report.
+function disputedFocus(focus, active, event, address) {
+  if (!active) return undefined
+  if (event === "activewindowv2" && address) focus = address
+  if (focus === active.address || (event === "closewindow" && focus === address)) return undefined
+  return focus
+}
+
 // Hyprland can report urgency just before the same window gains focus.
 // Keep the original deadline per address so one app cannot delay another
 // or keep its own pulse alive by repeating the event.
-function updateAttention(current, windows, now, event, data) {
+function updateAttention(current, windows, now, event, data, active) {
   var requests = current.requests
-  var focus = current.focus
-  // An empty workspace has an explicit focus change but no window address.
-  // Keep it distinct from a missing IPC report until Wayland catches up.
-  if (event === "activewindowv2" && data === "") focus = "none"
-  else if (event) {
-    var hex = String(data || "").trim().replace(/^0x/i, "").toLowerCase()
-    if (!/^[0-9a-f]+$/.test(hex)) return current
-    var addr = "0x" + hex
+  var addr = attentionAddress(event, data)
+  if (event) {
+    if (!addr) return current
     var requested = requests[addr] !== undefined
-    if (event === "activewindowv2") focus = addr
-    if (event === "closewindow" && addr === focus) focus = undefined
     if (event === "urgent" ? !requested : requested) {
       requests = Object.assign({}, requests)
       if (event === "urgent") requests[addr] = now
@@ -151,25 +181,47 @@ function updateAttention(current, windows, now, event, data) {
     }
   }
 
-  // An IPC focus change can precede Wayland deactivating the old client.
-  // Remember the conflict even if urgency has not arrived yet, and forget
-  // it as soon as the model catches up.
-  if (focus && !windows.some(function(w) { return w.focused && w.address !== focus })) focus = undefined
+  if (active === undefined) active = windows.find(function(w) { return w.focused })
+  var focus = disputedFocus(current.focus, active, event, addr)
   if (event && requests === current.requests && focus === current.focus) return current
-  var next = { requests: {}, urgent: {}, nextAt: 0 }
+  var next = { requests: requests, urgent: current.urgent, nextAt: 0 }
   if (focus) next.focus = focus
+  // In the common case only the order of focus events is in dispute.
+  // Keep the same badge map so none of the icons has to recheck it.
+  var pending = Object.keys(requests).length
+  if (requests === current.requests && !pending) return focus === current.focus ? current : next
+  // A focus change can arrive with several apps still asking for attention.
+  // For short lists a direct scan costs less than building an index.
+  // On busy desktops walk the windows once, tracking just the requests.
+  var live = null
+  if (pending > 2 && windows.length > 32) {
+    live = Object.create(null)
+    for (var i = 0; pending && i < windows.length; i++) {
+      var key = windows[i].address
+      if (typeof requests[key] === "number" && !live[key]) {
+        live[key] = true
+        pending--
+      }
+    }
+  }
+  next.requests = {}
+  next.urgent = {}
   for (var address in requests) {
-    var w = windows.find(function(win) { return win.address === address })
+    var mapped = live ? live[address] : windows.some(function(win) { return win.address === address })
     var showAt = requests[address] + 150
     // Wait out a missing handle or disputed focus only during the grace period.
     var disputed = focus && focus !== address && now < showAt
-    if (w ? w.focused && !disputed : now >= showAt) continue
+    // Both Wayland handles can briefly report activated during a handoff.
+    if (mapped ? active && active.address === address && !disputed : now >= showAt) continue
     var stopAt = showAt + 4800 // Four 1200 ms pulse cycles.
     next.requests[address] = requests[address]
     if (now >= showAt) next.urgent[address] = now < stopAt ? "pulse" : "steady"
     var deadline = now < showAt ? showAt : stopAt
     if (deadline > now && (!next.nextAt || deadline < next.nextAt)) next.nextAt = deadline
   }
+  // A new request can still be in its grace period, or focus may have
+  // switched between unrelated windows. Leave visible badges alone.
+  if (sameBadges(current.urgent, next.urgent)) next.urgent = current.urgent
   return next
 }
 

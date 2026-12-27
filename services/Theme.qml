@@ -100,9 +100,10 @@ Item {
   }
 
   function svg(text) { return "data:image/svg+xml;utf8," + encodeURIComponent(text) }
-  // A workspace's layout under its number. Tiling is in the number's color.
-  function layoutMark(mode, color, surface) {
-    return theme.svg(Art.layoutMark(mode, Art.layoutColor(mode, theme.named, surface) || theme.css(color)))
+  // Read the number's changing color only for themes missing this layout's
+  // own color. Otherwise its SVG stays the same as focus moves.
+  function layoutMark(mode, label, surface) {
+    return theme.svg(Art.layoutMark(mode, Art.layoutColor(mode, theme.named, surface) || theme.css(label.color)))
   }
 
   // ---- blur -------------------------------------------------------------------

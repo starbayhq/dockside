@@ -56,6 +56,24 @@ test("icon alignment accounts for transparent padding, shape and faint shadows",
   assert.equal(fit(40, 40, (x, y) => x === y && y === 20 ? 255 : 0).scale, 1.3)
 })
 
+test("the clipping check includes faint shadows, offsets and filtering on all four sides", () => {
+  const side = 72, data = new Uint8Array(side * side * 4)
+  const alpha = (x, y) => (side * y + x) * 4 + 3
+  const fit = { scale: 1.05, dx: 0, dy: 0 }
+  data[alpha(36, 36)] = 255
+  assert.ok(Art.clearIconRim(data, side, fit))
+  for (const [x, y] of [[5, 37], [66, 36], [24, 5], [40, 66], [71, 71]]) {
+    data[alpha(x, y)] = 1
+    assert.equal(Art.clearIconRim(data, side, fit), false)
+    data[alpha(x, y)] = 0
+  }
+  data[alpha(6, 36)] = 255
+  assert.ok(Art.clearIconRim(data, side, fit))
+  assert.equal(Art.clearIconRim(data, side, { ...fit, dx: -.04 }), false)
+  assert.equal(Art.clearIconRim(data, side, { ...fit, dy: .04 }), false)
+  assert.equal(Art.clearIconRim(data.subarray(4), side, fit), false)
+})
+
 test("layoutColor takes the layout's theme color and keeps it readable", () => {
   const colors = { blue: "#009eda", green: "#4bb249", magenta: "#0a0a0a" }
   const dark = { r: 0.2, g: 0.17, b: 0.12 }

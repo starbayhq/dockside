@@ -52,35 +52,39 @@ Item {
 
   // ---- still about something? -------------------------------------------------
 
-  readonly property var sections: dockWindow.sections
-  readonly property var minimized: dock.minimizedWindows
-  readonly property var windows: dock.windows
-  onSectionsChanged: check()
-  onMinimizedChanged: check()
-  onWindowsChanged: checkWindows()
-  readonly property var pins: dockWindow.pins
-  onPinsChanged: check()
+  // Only a menu with an owner needs to follow focus or workspace changes.
+  Connections {
+    target: menus.owner ? menus.dockWindow : null
+    function onSectionsChanged() { menus.check() }
+    function onPinsChanged() { menus.check() }
+  }
+  Connections {
+    target: menus.owner ? menus.dock : null
+    function onMinimizedWindowsChanged() { menus.check() }
+    function onWindowsChanged() { menus.checkWindows() }
+    function onFocusedWindowChanged() { menus.checkWindows() }
+  }
 
   function check() {
     var o = menus.owner
     if (!o) return
     if (o.window) {
-      var live = Windows.liveMinimized(o.window, menus.minimized)
+      var live = Windows.liveMinimized(o.window, menus.dock.minimizedWindows)
       if (!live) menus.close()
       else if (live.originWs !== o.window.originWs) menus.openMinimized(menus.anchor, live)
       return
     }
-    if (o.pin) { if (!menus.pins.includes(o.pin)) menus.close(); return }
-    var section = menus.sections.find(function(s) { return s.id === o.ws })
+    if (o.pin) { if (!menus.dockWindow.pins.includes(o.pin)) menus.close(); return }
+    var section = menus.dockWindow.sections.find(function(s) { return s.id === o.ws })
     if (!section || !section.items.some(function(i) { return i.key === o.key })) menus.close()
   }
   // The rows keep their order and titles; only the focus moves.
   function checkWindows() {
     var o = menus.owner, group = menus.entries[0]
     if (!o || !group || !group.choices) return
-    var live = Windows.liveWindows(group.choices, menus.windows, o.key, o.ws)
+    var live = Windows.liveWindows(group.choices, menus.dock.windows, o.key, o.ws)
     if (live.length !== group.choices.length) { menus.close(); return }
-    var focused = live.find(function(w) { return w.focused })
+    var focused = menus.dock.focusedWindow
     var next = menus.entries.map(function(e, i) {
       var row = i > 0 && i <= group.choices.length ? group.choices[i - 1] : null
       var checked = !!row && !!focused && row.toplevel === focused.toplevel
@@ -238,7 +242,7 @@ Item {
   // this is what is there now.
   function overflowValue(entry) {
     if (entry.kind === "folder") return menus.dock.config.folders[entry.index]
-    if (entry.kind === "pin") return menus.pins[entry.index] && { key: menus.pins[entry.index] }
+    if (entry.kind === "pin") return dockWindow.pins[entry.index] && { key: dockWindow.pins[entry.index] }
     if (entry.kind === "minimized") return dockWindow.minimizedAt(entry.index)
     if (entry.kind === "app") {
       var section = dockWindow.sectionsById[entry.key]

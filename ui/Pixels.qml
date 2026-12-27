@@ -14,7 +14,8 @@ Canvas {
   // ---- icons ------------------------------------------------------------------
 
   readonly property var fits: new Map()
-  readonly property var pending: new Set()
+  readonly property var pending: new Map()
+  property real pixelScale: 1
   property int revision: 0
 
   // The fit of an Image, undefined until it is known and null if it can't be.
@@ -27,7 +28,10 @@ Canvas {
     const version = revision
     if (!pending.has(url)) {
       const factor = width / Math.max(image.implicitWidth, image.implicitHeight)
-      pending.add(url)
+      // Only a full-size, square image can use the transparent rim check.
+      const side = image.sourceSize.width
+      pending.set(url, { side: pixelScale >= 2 && side <= 256 && image.sourceSize.height === side
+        && image.implicitWidth === side && image.implicitHeight === side ? side : 0 })
       loadImage(url, Qt.size(Math.max(1, Math.round(image.implicitWidth * factor)),
                              Math.max(1, Math.round(image.implicitHeight * factor))))
       if (!isImageLoading(url)) Qt.callLater(flush)
@@ -44,8 +48,12 @@ Canvas {
   property string sampling: ""
   onWallpaperChanged: sample()
   function sample() {
+    // The first dock can change while a display is being unplugged.
+    if (sampling && sampling !== wallpaper?.url) {
+      unloadImage(sampling)
+      sampling = ""
+    }
     if (!available || !wallpaper) return
-    if (sampling && sampling !== wallpaper.url) unloadImage(sampling)
     sampling = wallpaper.url
     // Its height follows from its shape.
     loadImage(sampling, Qt.size(96, 0))
@@ -72,12 +80,24 @@ Canvas {
       sampled(url, data ? Colors.stripTone(data, wallpaper.width, wallpaper.height, wallpaper.edge) : null)
     }
     let changed = false
-    pending.forEach(function(url) {
+    pending.forEach(function(request, url) {
       if (pixels.isImageLoading(url)) return
       const data = pixels.read(url)
+      const fit = request.fit || (data ? Art.iconOptics(data.data, data.width, data.height) : null)
+      const side = request.side
+      if (fit && fit.overflows && side) {
+        if (!request.fit) {
+          request.fit = fit
+          pixels.loadImage(url, Qt.size(side, side))
+          if (!pixels.isImageLoading(url)) Qt.callLater(pixels.flush)
+          return
+        }
+        if (data && data.width === side && data.height === side && Art.clearIconRim(data.data, side, fit))
+          fit.clearSize = side
+      }
       pixels.pending.delete(url)
       if (pixels.fits.size >= 256) pixels.fits.delete(pixels.fits.keys().next().value)
-      pixels.fits.set(url, data ? Art.iconOptics(data.data, data.width, data.height) : null)
+      pixels.fits.set(url, fit)
       changed = true
     })
     if (changed) revision++

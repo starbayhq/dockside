@@ -19,7 +19,7 @@ jobs:
       - name: Tools
         run: |
           sed -i '/^NoExtract.*\(i18n\|locale\)/d' /etc/pacman.conf
-          pacman -Syu --noconfirm glibc libvips lua nodejs python
+          pacman -Syu --noconfirm glibc libvips lua nodejs perl python
           localedef -i pl_PL -f UTF-8 pl_PL.UTF-8
 
       - uses: actions/checkout@v4

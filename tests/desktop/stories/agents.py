@@ -18,6 +18,7 @@ tell("done"); until(lambda: run(agent)["state"], "done"); picture("done")
 click(app("foot")); until(focused, "Claude"); until(lambda: run(agent)["state"], "")
 # The badge goes with the agent.
 goto(2); tell("working"); until(lambda: run(agent)["state"], "working")
+until(lambda: shows("IconStack", agentState="working") and shows("AgentBadge", state="working"))
 started[-2].terminate(); until(lambda: run("Object.keys(dock.windows).length"), 1)
 until(lambda: shows("AgentBadge"), False)
 # Turned off, nothing is loaded.

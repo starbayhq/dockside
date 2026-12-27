@@ -7,6 +7,7 @@ MouseArea {
 
   required property var dockWindow
   signal picked()
+  signal newWindow()
   signal menu()
   signal dragged(point at)
 
@@ -31,6 +32,7 @@ MouseArea {
   onReleased: function(event) {
     if (moved) dockWindow.endDrag(at(event))
     else if (containsMouse && event.button === Qt.RightButton) menu()
+    else if (containsMouse && event.button === Qt.MiddleButton) newWindow()
     else if (containsMouse) picked()
     moved = false
   }

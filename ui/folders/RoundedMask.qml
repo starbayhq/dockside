@@ -6,7 +6,7 @@ import QtQuick.Effects
 Item {
   id: mask
   required property Image target
-  required property real corner
+  required property Item owner
 
   Item {
     id: roundMask
@@ -18,7 +18,7 @@ Item {
       anchors.centerIn: parent
       width: mask.target.paintedWidth
       height: mask.target.paintedHeight
-      radius: mask.corner
+      radius: mask.owner.corner
     }
   }
 

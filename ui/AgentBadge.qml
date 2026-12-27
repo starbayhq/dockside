@@ -32,12 +32,15 @@ Item {
     border.width: Math.max(1, Math.round(badge.size / 10))
     border.color: badge.state === "working" ? Util.alpha(badge.tone, 0.3) : badge.tone
 
-    SequentialAnimation {
+    ScaleAnimator {
+      target: bg
+      from: 1
+      to: badge.pulseScale
+      duration: 900
+      easing.type: Easing.SineCurve
       running: badge.state === "waiting" && badge.visible && badge.motion
       loops: Animation.Infinite
       onRunningChanged: if (!running) bg.scale = 1
-      ScaleAnimator { target: bg; from: 1; to: badge.pulseScale; duration: 450; easing.type: Easing.InOutSine }
-      ScaleAnimator { target: bg; from: badge.pulseScale; to: 1; duration: 450; easing.type: Easing.InOutSine }
     }
   }
 

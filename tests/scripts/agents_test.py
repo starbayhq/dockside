@@ -3,7 +3,9 @@ import io
 import json
 import os
 from pathlib import Path
+import signal
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import time
@@ -13,6 +15,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, "scripts")
 import agents
+import dockside_t3
 
 
 class Scanner(unittest.TestCase):
@@ -28,8 +31,8 @@ class Scanner(unittest.TestCase):
     def proc(self, pid, comm, children=(), argv=(), worker=None):
         d = self.root / str(pid)
         task = d / "task" / str(worker or pid)
-        task.mkdir(parents=True)
-        (task / "children").write_text(" ".join(map(str, children)) + " ")
+        task.mkdir(parents=True, exist_ok=True)
+        (task / "children").write_text("".join(f"{c} " for c in children))
         (d / "comm").write_text(comm + "\n")
         (d / "cmdline").write_bytes(b"".join(a.encode() + b"\0" for a in argv))
 
@@ -38,6 +41,195 @@ class Scanner(unittest.TestCase):
         with redirect_stdout(buf):
             agents.main(args)
         return json.loads(buf.getvalue())
+
+    def idle_check(self, check, *args, seconds=5):
+        # Let an actual isolated scanner handle fallbacks, still inside the
+        # synthetic procfs. No live processes or real shell commands are read.
+        scanner = self.root / "scan.py"
+        scanner.write_text(f"""
+import sys
+sys.path.insert(0, {str(Path(agents.__file__).parent)!r})
+import agents
+agents.PROC = {str(self.root)!r}
+agents.read_snapshot = lambda *args: b"{{}}"
+agents.main(sys.argv[1:])
+""")
+        return subprocess.check_output(["perl", "-f", "scripts/agents-idle.pl", self.root,
+                                        check["hosts"], check["leaves"], scanner, str(seconds),
+                                        "--idle-hint", "--after=0", *args], timeout=3)
+
+    @unittest.skipUnless(os.access("/usr/bin/perl", os.X_OK), "requires Perl")
+    def test_idle_timeout_guards_the_probe_and_the_full_scanner(self):
+        self.proc(10, "foot", [11])
+        self.proc(11, "bash")
+        check = self.output("--idle-hint", "10")["idleCheck"]
+        # A stuck read must still time out without an external watchdog.
+        comm = self.root / "11/comm"
+        comm.unlink()
+        os.mkfifo(comm)
+        with self.assertRaises(subprocess.CalledProcessError) as stuck:
+            self.idle_check(check, "10", seconds=1)
+        self.assertEqual(stuck.exception.returncode, -signal.SIGALRM)
+        comm.unlink()
+        self.proc(11, "codex")
+        # A full scan can itself start children. Keep the group timeout.
+        guard = self.root / "timeout"
+        guard.write_text('#!/bin/sh\necho "$1 $2 $3 $4 $5"\n')
+        guard.chmod(0o755)
+        with patch.dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}"):
+            self.assertEqual(self.idle_check(check, "10", seconds=3), b"-k 1 3 python3 -BIS\n")
+
+    @unittest.skipUnless(os.access("/usr/bin/perl", os.X_OK), "requires Perl")
+    def test_idle_check_keeps_relative_roots_and_the_scanner_working_directory(self):
+        self.proc(10, "foot", [11])
+        self.proc(11, "bash")
+        self.proc(20, "kitty", [21], worker=220)
+        self.proc(21, "fish")
+        check = self.output("--idle-hint", "10", "20")["idleCheck"]
+        (self.root / "scan.py").write_text("import os\nprint(os.getcwd())\n")
+        cmd = ["perl", "-f", str(Path("scripts/agents-idle.pl").resolve()), ".",
+               check["hosts"], check["leaves"], "scan.py", "5", "10", "20"]
+        self.assertEqual(subprocess.check_output(cmd, cwd=self.root, timeout=3), b"idle")
+        # Handoff from inside the second terminal's shell task directory.
+        self.proc(21, "fish", [22], worker=221)
+        expected = os.fsencode(self.root.resolve()) + b"\n"
+        self.assertEqual(subprocess.check_output(cmd, cwd=self.root, timeout=3), expected)
+        # A searchable but unreadable working directory can't be saved
+        # with opendir. The scanner can still load its relative script.
+        self.root.chmod(0o100)
+        try:
+            self.assertEqual(subprocess.check_output(cmd, cwd=self.root, timeout=3), expected)
+        finally:
+            self.root.chmod(0o700)
+
+    @unittest.skipUnless(os.access("/usr/bin/perl", os.X_OK), "requires Perl")
+    def test_idle_check_follows_terminal_tasks_and_rechecks_a_shell_after_exec(self):
+        self.proc(10, "Ghostty", [11], worker=110)
+        self.proc(11, "bash")
+        self.proc(20, "firefox", [21])
+        self.proc(21, "codex")
+        args = ("10", "20", "--skip", "30")
+        check = self.output("--idle-hint", *args)["idleCheck"]
+        self.assertEqual(self.idle_check(check, *args), b"idle")
+        self.proc(11, "bash", [12], worker=111)
+        self.proc(12, "node", argv=["node", "/bin/claude", "private"])
+        result = self.idle_check(check, *args)
+        self.assertEqual(json.loads(result)["procs"], {"10": "claude"})
+        self.assertNotIn(b"private", result)
+        self.assertNotIn(b"idleCheck", result)
+        # The shell keeps its PID when it execs another program.
+        self.proc(11, "herdr", argv=["herdr", "--bad"])
+        self.assertEqual(json.loads(self.idle_check(check, *args))["herdr"], {})
+        self.proc(11, "codex")
+        self.assertEqual(json.loads(self.idle_check(check, *args))["procs"], {"10": "codex"})
+        self.proc(20, "kitty", [21])
+        self.assertEqual(json.loads(self.idle_check(check, *args))["procs"], {"10": "codex", "20": "codex"})
+
+    @unittest.skipUnless(os.access("/usr/bin/perl", os.X_OK), "requires Perl")
+    def test_idle_check_follows_every_shell_across_terminal_tasks(self):
+        self.proc(10, "kitty", [11, 12])
+        self.proc(10, "kitty", [13], worker=110)
+        for pid, name in [(11, "bash"), (12, "zsh"), (13, "fish")]:
+            self.proc(pid, name)
+        check = self.output("--idle-hint", "10")["idleCheck"]
+        self.assertEqual(check["maxRoots"], agents.MAX_WINDOWS)
+        names = [Path(c.args[0]) for c in self.read.call_args_list if c.args[0].endswith("/comm")]
+        self.assertCountEqual(names, [self.root / str(pid) / "comm" for pid in (10, 11, 12, 13)])
+        self.assertEqual(self.idle_check(check, "10"), b"idle")
+        for args in [("10", "--skip", "12"), ("10", "13")]:
+            self.assertNotIn("idleCheck", json.loads(self.idle_check(check, *args)))
+        # A new job on a shell's worker or an exec on another tab needs a full scan.
+        self.proc(13, "fish", [14], worker=113)
+        self.proc(14, "sleep")
+        self.assertNotIn("idleCheck", json.loads(self.idle_check(check, "10")))
+        self.proc(14, "codex")
+        self.assertEqual(json.loads(self.idle_check(check, "10"))["procs"], {"10": "codex"})
+        self.proc(13, "fish", worker=113)
+        self.proc(12, "node", argv=["node", "/bin/claude"])
+        self.assertEqual(json.loads(self.idle_check(check, "10"))["procs"], {"10": "claude"})
+        self.proc(12, "herdr", argv=["herdr", "--session", "work"])
+        self.assertEqual(json.loads(self.idle_check(check, "10"))["herdr"], {"10": "work"})
+
+    @unittest.skipUnless(os.access("/usr/bin/perl", os.X_OK), "requires Perl")
+    def test_idle_shell_limit_is_per_terminal_and_never_truncates_a_list(self):
+        shells = list(range(1000000000, 1000000000 + agents.IDLE_LEAF_LIMIT))
+        self.proc(10, "foot", shells)
+        for pid in shells:
+            self.proc(pid, "bash")
+        check = self.output("--idle-hint", "10")["idleCheck"]
+        self.assertEqual(self.idle_check(check, "10"), b"idle")
+        self.proc(10, "foot", [11], worker=110)
+        self.proc(11, "bash")
+        self.assertNotIn("idleCheck", json.loads(self.idle_check(check, "10")))
+        self.proc(10, "foot", worker=110)
+        self.proc(10, "foot", shells + [11])
+        self.proc(11, "codex")
+        self.assertEqual(json.loads(self.idle_check(check, "10"))["procs"], {"10": "codex"})
+
+    @unittest.skipUnless(os.access("/usr/bin/perl", os.X_OK), "requires Perl")
+    def test_idle_check_rejects_ambiguous_and_incomplete_children(self):
+        self.proc(10, "foot", [11, 12])
+        self.proc(11, "bash")
+        self.proc(12, "sh")
+        check = self.output("--idle-hint", "10")["idleCheck"]
+        for raw in ("11 11 ", "11 1 ", "11 012 ", "11 12", "11  12 ", "11 ? ", "11 99 "):
+            (self.root / "10/task/10/children").write_text(raw)
+            self.assertNotIn("idleCheck", json.loads(self.idle_check(check, "10")), raw)
+        self.proc(10, "foot", [11, 12])
+        task = self.root / "12/task/12"
+        (task / "children").unlink()
+        self.assertNotIn("idleCheck", json.loads(self.idle_check(check, "10")))
+        task.rmdir()
+        self.assertNotIn("idleCheck", json.loads(self.idle_check(check, "10")))
+
+    @unittest.skipUnless(os.access("/usr/bin/perl", os.X_OK), "requires Perl")
+    def test_idle_check_respects_boundaries_and_rotation(self):
+        check = self.output("--idle-hint", "10")["idleCheck"]
+        self.proc(10, "foot", [11])
+        self.proc(11, "codex")
+        for args in [("10", "--skip", "11"), ("--status-only", "10"), ("10", "11")]:
+            self.assertEqual(json.loads(self.idle_check(check, *args))["procs"], {})
+        self.assertNotIn("idleCheck", self.output("--idle-hint", "10", "--skip", "11"))
+        self.proc(11, "foot")
+        self.assertNotIn("idleCheck", self.output("--idle-hint", "--after=10", "11"))
+        with patch.object(agents, "MAX_WINDOWS", 1):
+            self.assertNotIn("idleCheck", self.output("--idle-hint", "10", "11"))
+
+    def test_idle_check_requires_an_available_reader_and_a_small_complete_tree(self):
+        self.proc(10, "foot", [11])
+        self.proc(11, "bash")
+        self.proc(20, "foot")
+        with patch.object(agents.posix, "access", return_value=False):
+            self.assertNotIn("idleCheck", self.output("--idle-hint", "10"))
+        with patch.object(agents.posix, "access", return_value=True), patch.object(agents, "IDLE_TASK_LIMIT", 2):
+            self.assertIn("idleCheck", self.output("--idle-hint", "10"))
+            self.assertNotIn("idleCheck", self.output("--idle-hint", "10", "20"))
+        with patch.object(agents, "TASKS_PER_WINDOW", 1):
+            self.assertNotIn("idleCheck", self.output("--idle-hint", "10"))
+
+    @unittest.skipUnless(os.access("/usr/bin/perl", os.X_OK), "requires Perl")
+    def test_idle_names_are_exact_and_never_mask_a_possible_agent(self):
+        self.proc(10, "foot", [11])
+        self.proc(11, "sleep")
+        check = self.output("--idle-hint", "10")["idleCheck"]
+        self.assertEqual(set(check["hosts"].encode().split()), agents._HOSTS_B)
+        for name in check["leaves"].split():
+            self.proc(11, name, argv=["codex"])
+            self.read.reset_mock()
+            self.assertIsNone(agents.identify(11), name)
+            self.assertEqual(self.read.call_count, 1, name)  # No interpreter or cmdline matches.
+            self.assertEqual(self.idle_check(check, "10"), b"idle", name)
+
+        # Complex trees and unknown programs keep using Python directly.
+        self.proc(11, "bash", [12])
+        self.proc(12, "sleep")
+        self.assertNotIn("idleCheck", self.output("--idle-hint", "10"))
+        for name in ("bash dash", "*", "node", "other", "bash\ncodex"):
+            self.proc(11, name)
+            self.assertNotIn("idleCheck", json.loads(self.idle_check(check, "10")), name)
+        self.proc(10, " FOOT ", [11])
+        self.proc(11, "codex")
+        self.assertEqual(json.loads(self.idle_check(check, "10"))["procs"], {"10": "codex"})
 
     def test_scoped_walk_including_workers_interpreters_and_disappearing_pids(self):
         self.proc(10, "ghostty", [11, 12, 13, 14, 99], worker=101)
@@ -138,6 +330,19 @@ class Scanner(unittest.TestCase):
         self.assertEqual(first["deferred"], [30])
         self.assertEqual(second["deferred"], [20])
         self.assertIn("30", second["procs"])
+
+    @unittest.skipUnless(os.access("/usr/bin/perl", os.X_OK), "requires Perl")
+    def test_idle_probe_recovers_after_extra_terminals_close(self):
+        for pid in (10, 20, 30):
+            self.proc(pid, "foot")
+        with patch.object(agents, "MAX_WINDOWS", 2):
+            first = self.output("--idle-hint", "10", "20", "30")
+            self.assertEqual(first["after"], 20)
+            self.assertNotIn("idleCheck", first)
+            last = self.output("--idle-hint", "10", "30", "--after=20")
+            self.assertEqual(last["after"], 0)
+            self.assertNotIn("idleCheck", last)
+            self.assertIn("idleCheck", self.output("--idle-hint", "10", "30", "--after=0"))
 
     def test_agent_tools_are_skipped_but_sibling_sessions_are_visible(self):
         self.proc(10, "ghostty", [11, 12])
@@ -362,6 +567,23 @@ class Scanner(unittest.TestCase):
         self.addCleanup(db.close)
         return db, path
 
+    def test_isolated_cli_loads_t3_only_when_requested(self):
+        db, _ = self.t3_database()
+        db.commit()
+        script = self.root / "agents.py"
+        script.write_bytes(Path(agents.__file__).read_bytes())
+
+        def run(*args):
+            return json.loads(subprocess.check_output([sys.executable, "-BIS", script, *args],
+                                                      cwd=self.root, timeout=3))
+
+        # The terminal-only scan must work without the T3 module installed.
+        self.assertEqual(run("--after=0"), self.output("--after=0"))
+        (self.root / "dockside_t3.py").write_bytes(Path(dockside_t3.__file__).read_bytes())
+        self.assertEqual(run("--t3"), self.output("--t3"))
+        self.assertEqual(run("--t3-only"), self.output("--t3-only"))
+        self.assertEqual(run("--t3-only", "--thread=12"), [{"id": 12}])
+
     def test_t3_query_uses_a_bounded_read_only_projection(self):
         db, path = self.t3_database()
         db.executescript("""
@@ -414,6 +636,12 @@ class Scanner(unittest.TestCase):
 
     def test_t3_badge_includes_threads_outside_the_recent_menu(self):
         db, _ = self.t3_database()
+        db.executescript("""
+          ALTER TABLE orchestration_v2_projection_threads ADD COLUMN project_id;
+          UPDATE orchestration_v2_projection_threads SET project_id='p1' WHERE thread_id=0;
+          CREATE TABLE projection_projects (project_id, title);
+          INSERT INTO projection_projects VALUES ('p1', 'Dockside');
+        """)
         db.executemany("INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, 'running', NULL, 1)",
                        [(i, i) for i in range(13)])
         db.executemany("INSERT INTO orchestration_v2_projection_runtime_requests VALUES (?, 'pending', 'approval')",
@@ -422,6 +650,7 @@ class Scanner(unittest.TestCase):
         rows = self.output("--t3-only")
         self.assertEqual(len(rows), 12)
         self.assertEqual(rows[0]["pending"], 1)
+        self.assertEqual([(r["id"], r["project"]) for r in rows[:2]], [(0, "Dockside"), (12, "")])
         self.assertEqual((rows[0]["strongest"], rows[0]["workingCount"]), (3, 12))
         db.execute("DELETE FROM orchestration_v2_projection_runtime_requests WHERE thread_id = 0")
         db.commit()
@@ -546,8 +775,8 @@ class Scanner(unittest.TestCase):
         fav_png.unlink()
         fav_png.symlink_to(outside)
         self.assertEqual(rows["t2"], {"kind": "png", "data": png})
-        self.assertIsNone(agents._resolve_favicon(str(repo_fav), "public/favicon.png"))
-        self.assertIsNone(agents._project_png(b"\x89PNG\r\n\x1a\n"))
+        self.assertIsNone(dockside_t3._resolve_favicon(str(repo_fav), "public/favicon.png"))
+        self.assertIsNone(dockside_t3._project_png(b"\x89PNG\r\n\x1a\n"))
         self.assertEqual(rows["t3"], {"kind": "monogram", "text": "SD", "color": "cyan"})
         self.assertIsNone(rows["t4"])
         self.assertIsNone(rows["t5"])
@@ -559,7 +788,7 @@ class Scanner(unittest.TestCase):
             "/home/user/.t3/userdata/statev2.sqlite",
             "/tmp/my dir/a#b?c%20/żółć/statev2.sqlite",
         ):
-            self.assertEqual(agents._uri_quote_path(sample), quote(sample, safe="/"))
+            self.assertEqual(dockside_t3._uri_quote_path(sample), quote(sample, safe="/"))
 
 
 class SnapshotLimit(unittest.TestCase):

@@ -2,7 +2,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -19,9 +19,10 @@ function fixture(t) {
     writeFileSync(join(home, path), text)
     return join(home, path)
   }
+  const command = (name, script) => chmodSync(put(name, "#!/bin/bash\n" + script), 0o700)
   const run = (script, ...args) => spawnSync("bash", [join(root, "scripts", script), ...args], { env, encoding: "utf8", timeout: 10000 })
   const found = (...names) => Object.fromEntries(run("find-icons.sh", ...names).stdout.split("\n").filter(Boolean).map(l => l.split("\t")))
-  return { home, put, run, found }
+  return { home, put, run, found, command }
 }
 
 test("an icon the theme draws goes first, then the user's, the system's, and SVG before PNG", t => {
@@ -58,12 +59,11 @@ test("a name never becomes a path or a pattern", t => {
 })
 
 test("a set is drawn for the dock alone, and a failure keeps the last one", t => {
-  const { home, put, run } = fixture(t)
-  put("omarchy-theme-set-templates", `#!/bin/bash
+  const { home, put, run, command } = fixture(t)
+  command("omarchy-theme-set-templates", `
 for icon in "$4"/*.svg.tpl; do name=\${icon##*/}; [[ $name == bad* ]] || cp "$icon" "$3/\${name%.tpl}"; done 2>/dev/null
 exit 0
 `)
-  spawnSync("chmod", ["700", join(home, "omarchy-theme-set-templates")])
   const cache = join(home, "dockside/icons")
   const drawn = name => readFileSync(join(cache, "test", name + ".svg"), "utf8")
 
@@ -97,6 +97,91 @@ exit 0
   assert.equal(drawn("one"), svg("green"))
 })
 
+test("templates win within a set and either kind of user icon replaces the stock one", t => {
+  const { home, put, run, command } = fixture(t)
+  command("omarchy-theme-set-templates", `
+for icon in "$4"/*.svg.tpl; do name=\${icon##*/}; echo "drawn $(<"$icon")" > "$3/\${name%.tpl}"; done
+`)
+  const stock = "icons/test", user = ".config/omarchy/icons/test"
+  put(stock + "/.git/config")
+  put(stock + "/both.svg", "plain")
+  put(stock + "/both.svg.tpl", "stock")
+  put(stock + "/my app.svg.tpl", "stock")
+  put(user + "/my app.svg", "plain user")
+  put(stock + "/replace.svg", "stock")
+  put(user + "/replace.svg.tpl", "user")
+  put(stock + "/two.svg.tpl", "stock")
+  put(user + "/two.svg", "plain user")
+  put(user + "/two.svg.tpl", "user")
+  chmodSync(put(stock + "/read-only.svg", "stock"), 0o400)
+  put(user + "/read-only.svg", "user")
+  put(user + "/skip\tthis.svg")
+  const outside = put("outside", "linked")
+  symlinkSync(outside, join(home, stock, "skipped.svg"))
+  symlinkSync(outside, join(home, user, "linked.svg"))
+
+  const result = run("icon-set.sh", "test")
+  assert.equal(result.status, 0, result.stderr)
+  const out = join(home, "dockside/icons/test")
+  assert.deepEqual(Object.fromEntries(readdirSync(out).map(name => [name, readFileSync(join(out, name), "utf8").trim()])), {
+    "both.svg": "drawn stock", "my app.svg": "plain user", "replace.svg": "drawn user",
+    "two.svg": "drawn user", "read-only.svg": "user", "linked.svg": "linked"
+  })
+})
+
+test("large sets batch file operations and skip links already covered by the set", t => {
+  const { home, put, run, command } = fixture(t)
+  command("omarchy-theme-set-templates", "exit 0")
+  for (const tool of ["cp", "mv", "rm", "readlink"]) command(tool, `
+echo ${tool} >> "$HOME/calls"
+exec /usr/bin/${tool} "$@"
+`)
+  const links = join(home, ".local/share/icons/hicolor/scalable/apps")
+  mkdirSync(links, { recursive: true })
+  for (let i = 0; i < 300; i++) {
+    put(`icons/test/app-${i}.svg`, String(i))
+    symlinkSync(join(home, `.local/state/omarchy/current/icons/app-${i}.svg`), join(links, `app-${i}.svg`))
+  }
+  const result = run("icon-set.sh", "test")
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stdout.trim().split("\n").length, 300)
+  const calls = readFileSync(join(home, "calls"), "utf8").trim().split("\n")
+  assert.ok(calls.length < 10, `${calls.length} file operations`)
+  assert.ok(!calls.includes("readlink"))
+
+  // The same desktop links all need checking when the dock draws no set.
+  assert.equal(run("icon-set.sh", "original").status, 0)
+  const reads = readFileSync(join(home, "calls"), "utf8").split("\n").filter(call => call === "readlink")
+  assert.ok(reads.length < 5, `${reads.length} link lookups`)
+
+  command("cp", "exit 1")
+  assert.equal(run("icon-set.sh", "test").status, 1)
+  assert.equal(readdirSync(join(home, "dockside/icons/test")).length, 300)
+})
+
+test("original restores only Omarchy links and picks the largest PNG even if a link disappears", t => {
+  const { home, put, run, command } = fixture(t)
+  const hicolor = ".local/share/icons/hicolor"
+  const links = join(home, hicolor, "scalable/apps")
+  mkdirSync(links, { recursive: true })
+  const current = join(home, ".local/state/omarchy/current/icons")
+  const names = ["dockside-a", "dockside-b", "dockside-c app", "dockside-d"]
+  for (const name of names) {
+    const target = name === "dockside-b" ? home : current
+    symlinkSync(join(target, name + ".svg"), join(links, name + ".svg"))
+    put(`${hicolor}/64x64/apps/${name}.png`)
+  }
+  const large = put(`${hicolor}/512x512/apps/dockside-c app.png`)
+  const single = join(home, hicolor, "64x64/apps/dockside-d.png")
+  command("readlink", `
+if [[ $1 == -z ]]; then rm -f -- "$3"; fi
+exec /usr/bin/readlink "$@"
+`)
+  const result = run("icon-set.sh", "original")
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stdout, `dockside-c app\t${large}\ndockside-d\t${single}\n`)
+})
+
 test("the sets to pick from are Omarchy's, the user's and each app's own", t => {
   const { put, run } = fixture(t)
   put("icons/mono/a.svg"); put("icons/papercraft/a.svg"); put(".config/omarchy/icons/mine/a.svg"); put(".config/omarchy/icons/mono/a.svg")
@@ -104,11 +189,10 @@ test("the sets to pick from are Omarchy's, the user's and each app's own", t => 
 })
 
 test("Papercraft darkens the waves of Omarchy's Spotify icon, never the user's own", t => {
-  const { home, put, run } = fixture(t)
-  put("omarchy-theme-set-templates", `#!/bin/bash
+  const { home, put, run, command } = fixture(t)
+  command("omarchy-theme-set-templates", `
 for icon in "$4"/*.svg.tpl; do name=\${icon##*/}; cp "$icon" "$3/\${name%.tpl}"; done
 `)
-  spawnSync("chmod", ["700", join(home, "omarchy-theme-set-templates")])
   const paper = svg("{{ icon_paper }}")
   for (const name of ["spotify-client", "omarchy-spotify", "other"]) put(`icons/papercraft/${name}.svg.tpl`, paper)
   const drawn = name => readFileSync(join(home, "dockside/icons/papercraft", name + ".svg"), "utf8")

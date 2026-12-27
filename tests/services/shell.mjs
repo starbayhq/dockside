@@ -32,6 +32,8 @@ import "Dock/ui" as Ui
 import "Dock/ui/folders" as Folders
 ShellRoot {
   id: root
+  // Edits in the linked checkout must not restart this fixture mid-test.
+  settings.watchFiles: false
   IpcHandler {
     target: "test"
     function run(code: string): string { return JSON.stringify(eval(code)) ?? "null" }
@@ -70,5 +72,5 @@ ShellRoot {
     assert.deepEqual(last, wanted, code + "\n" + log)
   }
   await until("1", 1, 10000)
-  return { home, put, run, until, log: () => log }
+  return { home, put, run, until, pid: child.pid, log: () => log }
 }

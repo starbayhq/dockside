@@ -26,11 +26,11 @@ Item {
     transform: monitor.lastIpcObject ? monitor.lastIpcObject.transform || 0 : 0
   }) : dockWindow.area || { x: 0, y: 0, width: 16, height: 9 }
 
-  readonly property int pad: Look.px(8) + frame.borderTop
+  readonly property int pad: dockWindow.previewPad
   property real maxWidth: dockWindow.width
   property real maxHeight: dockWindow.previewHeight + 2 * pad
   readonly property var size: Previews.fitSize(area.width, area.height,
-    Math.min((dockWindow.screen ? dockWindow.screen.width : dockWindow.width) * 0.45, maxWidth - 2 * pad),
+    Math.min(dockWindow.previewWidth, maxWidth - 2 * pad),
     Math.min(dockWindow.previewHeight, maxHeight - 2 * pad))
   readonly property int boxWidth: Math.round(size.width)
   readonly property int boxHeight: Math.round(size.height)
@@ -50,8 +50,9 @@ Item {
   }
   KeyedModel { id: tiles }
   onLayoutChanged: tiles.sync(layout.map(function(t) { return t.address }))
-  onSectionChanged: if (section) Hyprland.refreshToplevels()
-  Component.onCompleted: { tiles.sync(layout.map(function(t) { return t.address })); Hyprland.refreshToplevels() }
+  function refresh() { if (section) Hyprland.refreshToplevels() }
+  onSectionChanged: Qt.callLater(preview.refresh)
+  Component.onCompleted: { tiles.sync(layout.map(function(t) { return t.address })); Qt.callLater(preview.refresh) }
 
   // Both this display and the workspace's own have to be on.
   readonly property bool mayCapture: dockWindow.canPreview && dock.outputs.mayCapture(dockWindow.monitor) && dock.outputs.mayCapture(monitor)
@@ -74,7 +75,7 @@ Item {
 
   HoverHandler { onHoveredChanged: preview.dockWindow.previewHovered(hovered) }
 
-  Card { id: frame; anchors.fill: parent }
+  Card { anchors.fill: parent }
 
   Rectangle {
     id: box
@@ -117,7 +118,7 @@ Item {
             sourceSize.width: side * 2
             sourceSize.height: side * 2
             source: tile.win ? preview.dock.iconFor(tile.win.key) : ""
-            visible: !capture.item || capture.item.opacity < 1
+            visible: !capture.item || !capture.item.blended
             asynchronous: true
           }
         }
@@ -135,8 +136,14 @@ Item {
               ? Previews.fitSize(sourceSize.width, sourceSize.height, tile.width, tile.height) : tile
             width: frame.width
             height: frame.height
+            // The render thread commits opacity at the end. If content
+            // returns during a fade, the old value can still be 1.
+            readonly property bool blended: hasContent && !fade.running && opacity === 1
             opacity: hasContent ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: preview.dock.duration(160) } }
+            Behavior on opacity {
+              enabled: preview.dock.animates
+              OpacityAnimator { id: fade; duration: preview.dock.duration(160) }
+            }
           }
         }
 

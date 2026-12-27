@@ -1,5 +1,5 @@
 # Smart hiding, fullscreen, and the pointer at the edge.
-OPTIONS = dict(settings=dict(autohide="smart"))
+OPTIONS = dict(settings=dict(autohide="smart", motion="reduced"))
 start(); goto(1)
 def up(): return run("dock.dockWindows[0].shown")
 until(up); sleep(.5)
@@ -12,6 +12,29 @@ point(480, 538); until(up); open_menu(spot("AppsButton")); point(480, 200); stay
 key("Escape"); until(up, False)
 # A workspace without windows shows it.
 goto(2); until(up); goto(1); until(up, False)
+
+# Visit a covered workspace and replace an app there while the dock is
+# tucked away. Its first reveal must show the current apps and focus.
+other = window("nvim", 3)
+until(up, False)
+until(lambda: run("dock.windows.length === 2 && dock.windows.every(w => w.pid > 1)"))
+# Switching between covered, tiled workspaces should leave the panel idle.
+sleep(.6); run("root.frames = []")
+goto(1); until(lambda: run("dock.activeWs"), 1); until(up, False)
+goto(3); until(lambda: run("dock.activeWs"), 3); until(up, False)
+sleep(.2); assert run("root.frames") == []
+run("root.frames = null")
+latest = window("htop", 3)
+other.terminate()
+until(lambda: run("dock.windows.map(w => w.key).sort()"), ["foot", "htop"])
+until(lambda: run("!dock.placingWindows && dock.windows.every(w => w.pid > 1)"))
+assert not up()
+point(480, 538); until(up)
+until(lambda: shows("Section", ws=3, active=True))
+until(lambda: shows("AppIcon", key="htop", ws=3, marks=dict(count=1, bar=0)))
+assert not shows("AppIcon", key="nvim")
+away(); until(up, False)
+goto(1); latest.terminate(); until(lambda: len(clients()), 1); until(up, False)
 
 # Without hiding, only a fullscreen window covers it.
 save(autohide="off", onboardingSeen=True); until(up)

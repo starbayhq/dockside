@@ -19,7 +19,7 @@ You can turn off either one under **Settings → Icons**. With both off, Docksid
 
 There is nothing to set up. The badge on T3 Code covers all its threads, with a number when more than one is working. Right-click its icon for the latest threads, grouped by project, with those that need you first. Choose one to open it.
 
-Dockside reads the threads from T3 Code’s database on your computer when it changes. It never writes to it.
+Dockside reads the threads from T3 Code’s database on your computer when it changes. It never writes to it. Only a T3 Code lookup loads the [thread reader](../scripts/dockside_t3.py). Other windows can open and close without rebuilding the thread menu and project icons.
 
 ## Claude Code
 
