@@ -20,6 +20,47 @@ rclick(icon); click(text("Keep in Dock")); until(pins, ["nvim", "dock-test"])
 rclick(icon); click(text("Remove from Dock")); until(pins, ["nvim"])
 drag(icon, (640, 360)); until(grid, False); assert pins() == ["nvim"]
 
+def slot(): return run("dock.dockWindows[0].gridSlot")
+
+def arrange(order):
+    away()
+    run("dock.settings.change({ pins: %s })" % json.dumps(order))
+    until(pins, order[:24])
+    until(lambda: run("dock.dockWindows.every(w => w.bodyItem.width === w.fit.width && w.centering === 1)"))
+
+
+# Dropping beside the same pin shouldn't swap places with a running one.
+arrange(["dock-test", "foot", "nvim"])
+ipc("apps"); icon = search()
+x, y = spot("DockArt", 1)
+drag(icon, (x - 5, y), drop=False); until(slot, 1)
+pointer.button(0); until(grid, False)
+assert pins() == ["dock-test", "foot", "nvim"]
+
+# When a reinstalled app puts the saved list over the limit, the last
+# gap still belongs to the visible row.
+others = run("Array.from(DesktopEntries.applications.values).map(a => a.id).filter(id => !['foot','dock-test'].includes(id)).slice(0, 24)")
+assert len(others) == 24
+arrange(["dock-test", *others])
+ipc("apps"); icon = search()
+x, y = spot("DockArt", 23)
+drag(icon, (x + 5, y), drop=False); until(slot, 24)
+pointer.button(0); until(grid, False)
+until(pins, [*others[:23], "dock-test"])
+until(lambda: saved()["pins"], [*others[:23], "dock-test", others[23]])
+
+# Removing pins under a stationary pointer moves the insertion line too.
+arrange(["nvim", "btop", "dock-test"])
+ipc("apps"); icon = search()
+x, y = spot("DockArt", 2)
+drag(icon, (x + 5, y), drop=False); until(slot, 3)
+run("dock.settings.change({pins:['nvim']})")
+until(slot, 1)
+# Clear the grid's search, then dismiss it before releasing.
+key("Escape", "Escape"); until(grid, False); until(slot, -1)
+pointer.button(0)
+stays(pins, ["nvim"], .3)
+
 # Dropping before the first icon, then doing the same on a hidden vertical dock.
 ipc("apps"); icon = search()
 drag(icon, spot("AppsButton")); until(grid, False)

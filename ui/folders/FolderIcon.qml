@@ -14,6 +14,7 @@ Item {
   required property int index
   readonly property var folder: modelData
   readonly property var dock: dockWindow.dock
+  readonly property string label: dock.folderLabels[index] || folder.name || folder.path
   readonly property string path: dock.files.expandPath(folder.path)
   readonly property bool fits: index < dockWindow.visibleFolders
   visible: fits
@@ -30,7 +31,7 @@ Item {
   // Files are over it, to be copied into it.
   readonly property bool dropOver: dockWindow.fileDrop.target === icon
   readonly property bool hovered: mouse.containsMouse && !dockWindow.dragging
-  onHoveredChanged: if (hovered && !open) dockWindow.hoverIcon(icon, folder.name); else dockWindow.leaveIcon(icon)
+  onHoveredChanged: if (hovered && !open) dockWindow.hoverIcon(icon, label); else dockWindow.leaveIcon(icon)
 
   // The folder below this one that the popup shows. It has a listing of its own.
   property string nestedPath: ""
@@ -94,6 +95,10 @@ Item {
   IconMouse {
     id: mouse
     dockWindow: icon.dockWindow
+    Accessible.name: icon.label
+    Accessible.description: icon.folder.path
+    Accessible.expandable: true
+    Accessible.expanded: icon.open
     onPicked: icon.dockWindow.toggleFolder(icon)
     onMenu: icon.dockWindow.menus.openFolder(icon)
     onDragged: function(at) { icon.dockWindow.startDrag(at, "", -1, icon.index) }

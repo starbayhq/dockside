@@ -4,7 +4,7 @@
 -- ids: the workspaces from the one dragged to the one whose number it takes.
 -- Every other one moves a step toward the free number. Their windows stay where
 -- they are, and their layouts go with them. The answer is a "dockside" event.
-local ids, token = ...
+local ids, token, monitor = ...
 
 local state = os.getenv("XDG_STATE_HOME")
 if not state or state == "" then state = os.getenv("HOME") .. "/.local/state" end
@@ -59,7 +59,9 @@ local undo = {}
 local function check()
   local slots = o and o.workspaces and o.workspaces.slots or 10
   assert(#ids >= 2 and #ids <= slots and hl.dsp.workspace.change_id)
-  local monitor
+  -- Compare with the dock where the drag began. All but one of the
+  -- numbers can be empty, and that one can be on a different display.
+  assert(monitor and hl.get_monitor(monitor), "Display is gone")
   for i, id in ipairs(ids) do
     assert(math.type(id) == "integer" and id > 0 and id <= 99 and not target[id])
     assert((id - 1) // slots == (ids[1] - 1) // slots, "Another display's workspace")
@@ -67,7 +69,6 @@ local function check()
     local ws = hl.get_workspace(id)
     if ws then
       assert(not ws.special and ws.monitor)
-      monitor = monitor or ws.monitor.name
       assert(ws.monitor.name == monitor, "Workspaces are on different displays")
     end
   end

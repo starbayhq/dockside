@@ -71,6 +71,18 @@ function spaceSlot(id) {
   return (Number(id) - 1) % SLOTS + 1
 }
 
+// As when Omarchy appends workspaces from an unplugged display, go after
+// the last occupied slot. Only fill a gap if the last slot is taken.
+function nextWorkspace(block, reserved) {
+  if (!Number.isInteger(block) || block < 0) return 0
+  var start = block * SLOTS, next = start + 1, gap = 0
+  for (var id = start + 1; id <= start + SLOTS && canVisit(id); id++) {
+    if (reserved.has(id)) next = id + 1
+    else if (!gap) gap = id
+  }
+  return next <= start + SLOTS && canVisit(next) ? next : gap
+}
+
 // Omarchy's monitors/workspaces file, "block\tconnector\tidentity" per line,
 // as connector -> block for the monitors plugged in now.
 function parseMonitorBlocks(text) {
@@ -97,16 +109,20 @@ function buildSections(windows, activeWs, base, place, previous) {
   var ids = {}, byWs = Object.create(null)
   var start = place ? place.block * SLOTS : 0
   var own = function(id) { return !place || spaceBlock(id) === place.block }
-  for (var slot = 1; slot <= (base || 0); slot++) ids[start + slot] = true
+  for (var slot = 1; slot <= (base || 0); slot++) ids[start + slot] = null
   for (var i = 0; i < windows.length; i++) {
     var w = windows[i], ws = w.ws
     if (!(ws >= 1)) continue
     if (!byWs[ws]) byWs[ws] = []
     byWs[ws].push(w)
-    if (!ids[ws] && (own(ws) || (place.monitor && w.output === place.monitor))) ids[ws] = true
+    // On a full display a visiting workspace keeps its old ID. Its apps
+    // are on the receiving display, even if its old number is shown as
+    // an empty slot on the other one. Until an output is known use the ID.
+    if (!ids[ws] && (place && place.monitor && w.output ? w.output === place.monitor : own(ws)))
+      ids[ws] = byWs[ws]
   }
   // The active number never stands alone on an otherwise empty display.
-  if (activeWs >= 1 && Object.keys(ids).length) ids[activeWs] = true
+  if (activeWs >= 1 && !ids[activeWs] && Object.keys(ids).length) ids[activeWs] = null
   var numbers = Object.keys(ids).map(Number).sort(function(a, b) {
     return own(a) === own(b) ? a - b : own(a) ? -1 : 1
   })
@@ -114,7 +130,7 @@ function buildSections(windows, activeWs, base, place, previous) {
   ;(previous || []).forEach(function(s) { old[s.id] = s })
   var out = numbers.map(function(id) {
     var before = old[id], active = id === activeWs
-    var items = groupApps(byWs[id] || [], before && before.items)
+    var items = groupApps(ids[id] || [], before && before.items)
     return before && before.active === active && before.items === items ? before : { id: id, active: active, items: items }
   })
   return previous ? reuse(previous, out) : out

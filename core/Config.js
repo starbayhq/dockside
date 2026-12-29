@@ -67,12 +67,17 @@ function movePin(list, id, to) {
   return rest
 }
 
-// The app grid drops between icons. A visible neighbor gives the place in
-// the saved list, which also holds running and temporarily uninstalled apps.
-function pinBefore(list, id, before) {
-  if (id === before) return list
+// A grid drop on either side of the same icon shouldn't reorder the
+// running or temporarily uninstalled pins between its visible neighbors.
+function pinBefore(list, id, before, after) {
+  if (id === before || id === after) return list
   var to = list.indexOf(before), from = list.indexOf(id)
-  if (to < 0) to = list.length
+  if (to < 0) {
+    // A reinstalled app can push the saved list past the display limit.
+    // The last gap is just after the final icon in this row.
+    var previous = list.indexOf(after)
+    to = previous < 0 ? list.length : previous + 1
+  }
   return movePin(list, id, from >= 0 && from < to ? to - 1 : to)
 }
 

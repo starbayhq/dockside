@@ -24,15 +24,16 @@ Item {
 
   readonly property string pos: dockWindow.position
   readonly property bool vertical: dockWindow.vertical
-  readonly property int pad: Look.px(18)
+  readonly property int pad: Math.min(Look.px(18), Math.max(Look.px(8), Math.floor(maxHeight / 16)))
   readonly property int edge: Look.borderSpec.widths && Look.borderSpec.widths.top > 0 ? Look.borderSpec.widths.top : 1
   readonly property int beakSide: 2 * Look.px(6)
   readonly property int beakHalf: Math.ceil(beakSide * Math.SQRT1_2)
   readonly property int beakDepth: Math.max(0, beakHalf - edge)
 
-  // It settles in from the dock.
-  property real reveal: dock.duration(200) > 0 ? 0 : 1
-  Component.onCompleted: if (reveal < 1) appear.start()
+  // Animate once. Re-reading settings while the card is open must
+  // never put an already finished entrance back at zero opacity.
+  property real reveal: 0
+  Component.onCompleted: if (dock.duration(200) > 0) appear.start(); else reveal = 1
   NumberAnimation { id: appear; target: card; property: "reveal"; to: 1; duration: card.dock.duration(200); easing.type: Easing.OutCubic }
   opacity: reveal
   transform: Translate {
@@ -41,18 +42,22 @@ Item {
   }
 
   readonly property int bubbleWidth: Math.max(0, Math.min(maxWidth - (vertical ? beakDepth : 0), Look.px(440)))
-  // What is around the text, which scrolls on a small display.
-  readonly property int chrome: pad * 2 + header.height + Look.px(10) + details.height + Look.px(14) + actions.height
-  readonly property int bodyHeight: Math.max(0, Math.min(Math.ceil(body.implicitHeight), maxHeight - (vertical ? 0 : beakDepth) - chrome))
+  // Keep the actions in reach. If stacking them would squeeze out the
+  // explanation, let them scroll together with it below the title.
+  readonly property int topSpace: pad * 2 + header.height + Look.px(10)
+  readonly property int controls: details.height + Look.px(14) + actions.height
+  readonly property int bubbleHeight: Math.max(0, Math.min(maxHeight - (vertical ? 0 : beakDepth),
+    topSpace + Math.ceil(body.implicitHeight) + controls))
+  readonly property bool scrollActions: bubbleHeight - topSpace - controls < Math.min(Look.px(54), body.implicitHeight)
   width: bubbleWidth + (vertical ? beakDepth : 0)
-  height: chrome + bodyHeight + (vertical ? 0 : beakDepth)
+  height: bubbleHeight + (vertical ? 0 : beakDepth)
 
   Card {
     id: bubble
     x: card.pos === "left" ? card.beakDepth : 0
     y: card.pos === "top" ? card.beakDepth : 0
     width: card.bubbleWidth
-    height: card.chrome + card.bodyHeight
+    height: card.bubbleHeight
     color: Look.opaque
 
     Item {
@@ -80,8 +85,8 @@ Item {
       x: card.pad
       y: header.y + header.height + Look.px(10)
       width: header.width
-      height: card.bodyHeight
-      contentHeight: body.implicitHeight
+      height: Math.max(0, card.bubbleHeight - card.topSpace - (card.scrollActions ? 0 : card.controls))
+      contentHeight: Math.ceil(body.implicitHeight) + (card.scrollActions ? card.controls : 0)
       clip: true
       interactive: contentHeight > height
       boundsBehavior: Flickable.StopAtBounds
@@ -89,7 +94,7 @@ Item {
         id: body
         objectName: "welcomeBody"
         width: scroll.width
-        wrapMode: Text.WordWrap
+        wrapMode: Text.Wrap
         lineHeight: 1.25
         opacity: 0.75
         text: {
@@ -115,8 +120,9 @@ Item {
     Item {
       id: details
       objectName: "welcomeDetails"
-      x: card.pad
-      y: scroll.y + scroll.height
+      parent: card.scrollActions ? scroll.contentItem : bubble
+      x: card.scrollActions ? 0 : card.pad
+      y: card.scrollActions ? Math.ceil(body.implicitHeight) : scroll.y + scroll.height
       visible: card.offers
       width: more.implicitWidth
       height: visible ? Look.px(30) : 0
@@ -139,7 +145,8 @@ Item {
     // Side by side when they fit, or else one above the other.
     Grid {
       id: actions
-      x: card.pad
+      parent: details.parent
+      x: details.x
       y: details.y + details.height + Look.px(14)
       width: header.width
       spacing: Look.px(8)

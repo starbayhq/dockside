@@ -20,7 +20,7 @@ Rectangle {
     anchors.centerIn: parent
     textFormat: Text.PlainText
     // Few fonts have ↵; this one is drawn like the other glyphs.
-    text: cap.key === "↵" ? "\udb80\udf11" : cap.key   // nf-md-keyboard_return
+    text: cap.key.replace("↵", "\udb80\udf11")   // nf-md-keyboard_return
     color: cap.ink
     opacity: 0.75
     font: metrics.font

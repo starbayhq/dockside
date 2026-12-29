@@ -39,7 +39,7 @@ Item {
   // All of them and, for whoever looks for a process's window, the { pid } of
   // every other window.
   property var mapped: []
-  // Where windows are: { ws, monitor, at, size, fullscreen }, dialogs included.
+  // Where windows are: { ws, special, monitor, at, size, floating, fullscreen }, dialogs included.
   // Outside smart hiding, only fullscreen windows matter.
   property var places: []
 
@@ -88,8 +88,10 @@ Item {
         const at = ipc.at, size = ipc.size
         return at && size ? Qt.rect(at[0], at[1], size[0], size[1]) : Qt.rect(0, 0, 0, 0)
       }
+      readonly property bool floating: tracker.watchPlaces && !!modelData.lastIpcObject?.floating
       readonly property var place: modelData.workspace && (fullscreen || bounds.width > 0)
-        ? { ws: modelData.workspace.id, monitor: modelData.monitor, fullscreen: fullscreen,
+        ? { ws: modelData.workspace.id, special: modelData.workspace.id < 0 ? modelData.workspace.name : "",
+            monitor: modelData.monitor, floating: floating, fullscreen: fullscreen,
             at: [bounds.x, bounds.y], size: [bounds.width, bounds.height] } : null
       onPlaceChanged: if (ready) tracker.touch()
 
@@ -176,6 +178,9 @@ Item {
   onTrackingChanged: if (tracking) refresh()
   function refresh() { soon.restart() }
   Timer { id: soon; interval: 120; onTriggered: Hyprland.refreshToplevels() }
+  // During a hotplug a workspace can briefly lose its monitor. A fresh
+  // client list alone won't tell Quickshell where that workspace went.
+  Timer { id: displaysChanged; interval: 120; onTriggered: Hyprland.refreshWorkspaces() }
 
   // A new window needs a PID and placement. The shell often supplies both
   // on its own. While nothing needs hiding, wait out short-lived windows
@@ -275,8 +280,17 @@ Item {
       case "fullscreen":
         tracker.refresh()
         break
-      case "changefloatingmode": case "moveworkspacev2": case "configreloaded":
+      case "moveworkspacev2":
+        // Moving a visible workspace can change the active workspace of
+        // both outputs without a separate focus event for each of them.
+        Qt.callLater(Hyprland.refreshMonitors)
+        if (tracker.tracking) tracker.refresh()
+        break
       case "monitoraddedv2": case "monitorremoved":
+        displaysChanged.restart()
+        if (tracker.tracking) tracker.refresh()
+        break
+      case "changefloatingmode": case "configreloaded":
         if (tracker.tracking) tracker.refresh()
         break
       }
@@ -289,38 +303,135 @@ Item {
   function addressable(w) { return !!w && /^0x[0-9a-f]+$/i.test(w.address) }
   function dispatch(name, args) { Hyprland.dispatch("hl.dsp." + name + "({ " + args + " })") }
 
-  function goTo(ws) {
+  function goTo(ws, monitor) {
     if (!Workspaces.canVisit(ws)) return false
     tracker.acted()
-    if (Number(ws) !== tracker.activeWs) tracker.dispatch("focus", "workspace = \"" + Number(ws) + "\"")
+    // A quick switch back can arrive before activeWs reflects the first
+    // switch. Check where we are when Hyprland executes each request.
+    Hyprland.dispatch(`function()
+      local id, name = ${Number(ws)}, ${monitor ? JSON.stringify(monitor) : "nil"}
+      local active = hl.get_active_workspace()
+      if active and active.id == id and (not name or (active.monitor and active.monitor.name == name)) then return end
+      if name then
+        -- As in Omarchy's bar, a slot belongs to the display it was
+        -- picked on, including one that has no workspace yet.
+        if o and o.workspaces and o.workspaces.focus then
+          hl.dispatch(o.workspaces.focus(${Workspaces.spaceSlot(ws)}, name))
+          return
+        end
+        local monitor = hl.get_monitor(name)
+        if not monitor then return end
+        if not monitor.focused then hl.dispatch(hl.dsp.focus({ monitor = name })) end
+      end
+      hl.dispatch(hl.dsp.focus({ workspace = tostring(id) }))
+    end`)
     return true
   }
 
-  function raise(w) {
-    tracker.dispatch("focus", tracker.at(w))
-    // Raising a tile changes Alt+Tab order. Check in Hyprland, as restoring
-    // a window can change whether it floats before the dock hears about it.
+  function focusWindow(w) { if (w) tracker.activate([w]) }
+
+  function activate(list) {
+    if (!list.length) return
+    tracker.acted()
+    // A newly mapped Wayland window may not have a Hyprland address yet.
+    if (list.some(w => !tracker.addressable(w))) {
+      const w = Windows.nextWindow(list)
+      if (w.toplevel) w.toplevel.activate()
+      return
+    }
+    tracker.focusGroup(list, 1, false)
+  }
+
+  // Walk the windows in icon order, including any apps in overflow.
+  function cycleWorkspace(section, step, keepPointer) {
+    if (!section || !Workspaces.canVisit(section.id)) return
+    const list = []
+    for (const item of section.items) for (const w of item.windows) {
+      if (w.ws === section.id) list.push(w)
+    }
+    if (!list.length) return
+    tracker.acted()
+    tracker.focusGroup(list, step, keepPointer)
+  }
+
+  // Include the original workspace so Hyprland can skip any windows
+  // that have moved by the time it receives the request.
+  function windowArguments(list) {
+    const choices = []
+    for (const w of list) {
+      if (tracker.addressable(w) && Workspaces.canVisit(w.ws))
+        choices.push(`{ id = "${w.address}", ws = ${Number(w.ws)} }`)
+    }
+    return choices.join(", ")
+  }
+
+  // Two clicks or scroll steps can arrive before Wayland reports the first
+  // focus change. Decide in Hyprland, where the previous step has completed.
+  function focusGroup(list, step, keepPointer) {
+    const choices = tracker.windowArguments(list)
+    if (!choices) return
     Hyprland.dispatch(`function()
-      local window = hl.get_window("address:${w.address}")
-      if window and window.floating then
-        hl.dispatch(hl.dsp.window.alter_zorder({ mode = "top", window = window }))
+      local choices = { ${choices} }
+      local active = (#choices > 1 or ${!!keepPointer}) and hl.get_active_window()
+      local current = active and active.address
+      local step = ${step < 0 ? -1 : 1}
+      local at = step == 1 and 0 or 1
+      for i, choice in ipairs(choices) do
+        if choice.id == current then at = i break end
+      end
+      for i = 1, #choices do
+        at = (at + step - 1) % #choices + 1
+        local choice = choices[at]
+        if choice.id == current then return end
+        local target = hl.get_window("address:" .. choice.id)
+        if target and target.mapped and target.workspace and target.workspace.id == choice.ws then
+          -- Only a physical wheel needs the pointer to stay on the number.
+          local cursor = ${keepPointer ? "hl.get_cursor_pos()" : "nil"}
+          hl.dispatch(hl.dsp.focus({ window = target }))
+          -- Raising a tile changes Alt+Tab order. Restoring can change
+          -- whether a window floats before the dock hears about it.
+          if target.floating then
+            hl.dispatch(hl.dsp.window.alter_zorder({ mode = "top", window = target }))
+          end
+          local after = cursor and hl.get_cursor_pos()
+          if cursor and after and (cursor.x ~= after.x or cursor.y ~= after.y) then
+            hl.dispatch(hl.dsp.cursor.move({ x = cursor.x, y = cursor.y }))
+          end
+          return
+        end
       end
     end`)
   }
 
-  function focusWindow(w) {
-    if (!w) return
+  function moveTo(list, ws, monitor, fresh) {
+    if (!Workspaces.canVisit(ws) || !monitor) return
+    const choices = tracker.windowArguments(list)
+    if (!choices) return
     tracker.acted()
-    if (tracker.addressable(w)) tracker.raise(w)
-    else w.toplevel.activate()
-  }
-
-  function moveTo(list, ws) {
-    if (!Workspaces.isSpaceId(ws)) return
-    tracker.acted()
-    list.forEach(function(w) {
-      if (tracker.addressable(w)) tracker.dispatch("window.move", "workspace = \"" + ws + "\", follow = false, " + tracker.at(w))
-    })
+    // Check a new slot once for the whole group, before the first window
+    // creates it. Neither an unplug nor another client should redirect a drop.
+    Hyprland.dispatch(`function()
+      local id, name = ${Number(ws)}, ${JSON.stringify(monitor)}
+      local before, monitor = hl.get_workspace(id), hl.get_monitor(name)
+      if not monitor then return end
+      if before and (${!!fresh} or not before.monitor or before.monitor.name ~= name) then return end
+      if not before and o and o.workspaces and o.workspaces.workspace_id
+         and o.workspaces.workspace_id(monitor, ${Workspaces.spaceSlot(ws)}) ~= id then return end
+      for _, choice in ipairs({ ${choices} }) do
+        local win = hl.get_window("address:" .. choice.id)
+        if win and win.mapped and win.workspace and win.workspace.id == choice.ws then
+          hl.dispatch(hl.dsp.window.move({ window = win, workspace = tostring(id), follow = false }))
+        end
+      end
+      -- Hyprland creates an empty slot on the focused monitor. Bring
+      -- only a workspace we just made to the dock that received the drop.
+      if not before then
+        local target = hl.get_workspace(id)
+        if target and target.monitor and target.monitor.name ~= name then
+          hl.dispatch(hl.dsp.workspace.move({ workspace = tostring(id), monitor = name }))
+        end
+      end
+    end`)
   }
 
   // Closes the windows this item had when it was picked, wherever they went.
@@ -350,7 +461,7 @@ Item {
 
   function minimizeFocused() { tracker.minimize(tracker.focusedWindow) }
 
-  function restore(w, ws) {
+  function restore(w, ws, output) {
     var live = Windows.liveMinimized(w, tracker.minimized)
     var target = Workspaces.canVisit(ws) ? Number(ws) : tracker.activeWs
     // Activating a window that is still on special:minimized would show that
@@ -358,11 +469,18 @@ Item {
     if (!tracker.addressable(live) || !Workspaces.canVisit(target)) return
     tracker.acted()
     tracker.dispatch("window.set_prop", "prop = \"no_anim\", value = \"1\", " + tracker.at(live))
-    tracker.dispatch("window.move", "workspace = \"" + target + "\", follow = false, " + tracker.at(live))
+    // A missing workspace is created on the focused display. Select its
+    // home first, but leave an existing workspace wherever it is now.
+    Hyprland.dispatch(`function()
+      local id, name = ${target}, ${output ? JSON.stringify(output) : "nil"}
+      local monitor = name and not hl.get_workspace(id) and hl.get_monitor(name)
+      if monitor and not monitor.focused then hl.dispatch(hl.dsp.focus({ monitor = name })) end
+      hl.dispatch(hl.dsp.window.move({ workspace = tostring(id), follow = false, ${tracker.at(live)} }))
+    end`)
     if (tracker.still.indexOf(live.address) < 0) tracker.still = tracker.still.concat([live.address])
     animateAgain.restart()
     tracker.untag(live)
-    tracker.raise(live)
+    tracker.focusGroup([{ address: live.address, ws: target }], 1, false)
     tracker.refresh()
   }
 

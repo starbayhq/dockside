@@ -8,6 +8,7 @@ Rectangle {
 
   property string title: ""
   property string key: ""
+  property real maxWidth: Infinity
   property bool outlined: false
   property bool primary: false
   // Marks the current one of several.
@@ -25,12 +26,13 @@ Rectangle {
   Accessible.role: Accessible.Button
   Accessible.name: title
   Accessible.checked: chosen
-  Accessible.onPressAction: button.clicked()
+  Accessible.onPressAction: if (visible && enabled) button.clicked()
   FocusRing {}
 
   readonly property int padding: Look.px(outlined ? 10 : 6)
-  readonly property real capRoom: cap.visible ? cap.width + (title ? row.spacing : 0) : 0
-  implicitWidth: Math.ceil(label.implicitWidth) + capRoom + padding * 2
+  readonly property real capRoom: key ? cap.width + (title ? row.spacing : 0) : 0
+  readonly property real naturalWidth: Math.ceil(label.implicitWidth) + capRoom + padding * 2
+  implicitWidth: Math.min(maxWidth, naturalWidth)
   implicitHeight: Look.px(28)
   radius: Math.min(Style.cornerRadius, height / 2)
   readonly property real rest: primary ? 0.14 : chosen ? 0.12 : outlined ? 0.06 : 0
@@ -47,7 +49,7 @@ Rectangle {
       id: label
       anchors.verticalCenter: parent.verticalCenter
       visible: text !== ""
-      width: Math.min(Math.ceil(implicitWidth), Math.max(0, button.width - button.padding * 2 - button.capRoom))
+      width: Math.min(Math.ceil(implicitWidth), Math.max(0, button.width - button.padding * 2))
       size: button.outlined ? Style.font.body : Style.font.bodySmall
       text: button.title
       elide: Text.ElideRight
@@ -55,7 +57,8 @@ Rectangle {
     KeyHint {
       id: cap
       anchors.verticalCenter: parent.verticalCenter
-      visible: button.key !== ""
+      // On a narrow card, keep the action's name before its key hint.
+      visible: button.key !== "" && button.naturalWidth <= button.maxWidth
       key: button.key
     }
   }

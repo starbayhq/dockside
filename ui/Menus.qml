@@ -17,22 +17,26 @@ Item {
   id: menus
 
   required property var dockWindow
-  required property Item overflowButton
   readonly property var dock: dockWindow.dock
 
   // { text, run } rows, with
   //   icon            what it does (core/Icons.js)
-  //   checked         the current choice
+  //   checked()       whether this is the current choice
+  //   toplevel        a window whose check mark follows focus
   //   header          no row but a title, or a line when empty
   //   submenu, back   other rows, shown in this menu's place
   //   state, count…   for agents (ui/ContextMenu.qml)
   property var entries: []
   property Item anchor: null
-  property bool overflowOpen: false
-  readonly property bool open: overflowOpen || (!!anchor && entries.length > 0)
+  // Anchor the list to » for overflow, or to the dock for keyboard access.
+  // A context menu borrows that anchor. Back returns to the same list.
+  property Item listAnchor: null
+  readonly property bool overflowOpen: !!listAnchor
+  readonly property bool contextOpen: !!anchor && entries.length > 0
+  readonly property bool open: overflowOpen || contextOpen
 
-  // What it is about: an app on its workspace, one kept in the dock, a minimized
-  // window, or nothing that can go away.
+  // What it is about: an app, a pin, a folder, a minimized window, or
+  // nothing that can go away.
   property var owner: null
 
   function show(anchor, entries, owner) {
@@ -40,11 +44,14 @@ Item {
     dockWindow.closePreview()
     menus.entries = entries
     menus.owner = owner || null
-    menus.overflowOpen = false
     menus.anchor = anchor
+    if (anchor !== menus.listAnchor) menus.listAnchor = null
   }
   function close() {
-    menus.overflowOpen = false
+    menus.listAnchor = null
+    menus.closeContext()
+  }
+  function closeContext() {
     menus.anchor = null
     menus.owner = null
     if (menus.entries.length) menus.entries = []
@@ -52,45 +59,45 @@ Item {
 
   // ---- still about something? -------------------------------------------------
 
-  // Only a menu with an owner needs to follow focus or workspace changes.
+  // Only a menu with an owner needs to follow window or workspace changes.
   Connections {
     target: menus.owner ? menus.dockWindow : null
     function onSectionsChanged() { menus.check() }
     function onPinsChanged() { menus.check() }
+    // "Restore here" and a pin's new window refer to this display's
+    // current workspace. Don't move a different action under the pointer.
+    function onMonitorWsChanged() {
+      if (menus.owner?.window || menus.owner?.pin) menus.close()
+    }
   }
   Connections {
     target: menus.owner ? menus.dock : null
+    function onConfigChanged() { if (menus.owner?.folder) menus.check() }
     function onMinimizedWindowsChanged() { menus.check() }
     function onWindowsChanged() { menus.checkWindows() }
-    function onFocusedWindowChanged() { menus.checkWindows() }
   }
 
   function check() {
     var o = menus.owner
     if (!o) return
+    if (o.folder) { if (!o.current()) menus.close(); return }
     if (o.window) {
       var live = Windows.liveMinimized(o.window, menus.dock.minimizedWindows)
       if (!live) menus.close()
       else if (live.originWs !== o.window.originWs) menus.openMinimized(menus.anchor, live)
+      else if (o.output !== menus.restoreOutput) menus.close()
       return
     }
-    if (o.pin) { if (!menus.dockWindow.pins.includes(o.pin)) menus.close(); return }
+    if (o.pin) { if (!menus.dockWindow.pins.includes(o.key)) menus.close(); return }
     var section = menus.dockWindow.sections.find(function(s) { return s.id === o.ws })
     if (!section || !section.items.some(function(i) { return i.key === o.key })) menus.close()
   }
-  // The rows keep their order and titles; only the focus moves.
+  // The same windows must still be here even while the Minimize submenu
+  // has replaced the app's rows.
   function checkWindows() {
-    var o = menus.owner, group = menus.entries[0]
-    if (!o || !group || !group.choices) return
-    var live = Windows.liveWindows(group.choices, menus.dock.windows, o.key, o.ws)
-    if (live.length !== group.choices.length) { menus.close(); return }
-    var focused = menus.dock.focusedWindow
-    var next = menus.entries.map(function(e, i) {
-      var row = i > 0 && i <= group.choices.length ? group.choices[i - 1] : null
-      var checked = !!row && !!focused && row.toplevel === focused.toplevel
-      return row && e.checked !== checked ? Object.assign({}, e, { checked: checked }) : e
-    })
-    if (next.some(function(e, i) { return e !== menus.entries[i] })) menus.entries = next
+    var o = menus.owner
+    if (!o || !o.choices) return
+    if (!Windows.sameChoices(o.choices, menus.dock.windows, o.key, o.ws)) menus.close()
   }
 
   // ---- an app -------------------------------------------------------------------
@@ -100,50 +107,48 @@ Item {
     function live(rows) { return Windows.liveWindows(rows, d.windows, item.key, ws) }
     var choices = Windows.windowChoices(item.windows)
     choices.forEach(function(row, i) { if (!row.title) row.title = d.t("menu.window", i + 1) })
-    var out = [{ header: d.t("menu.windows"), choices: choices }].concat(choices.map(function(row) {
-      return { text: row.title, checked: row.focused, run: function() { d.focusWindow(live([row])[0]) } }
+    var out = [{ header: d.t("menu.windows") }].concat(choices.map(function(row) {
+      return { text: row.title, toplevel: row.toplevel, run: function() { d.focusWindow(live([row])[0]) } }
     }), menus.agentEntries(item, ws, choices.length === 1), [{ header: "" }])
 
     if (d.entry(item.key)) out.push({
-      text: d.t("menu.newWindow", Workspaces.spaceSlot(ws)), icon: "openNew",
-      run: function() { if (d.goTo(ws)) d.launch(item.key) }
+      text: d.t("menu.newWindow", dockWindow.workspaceLabel(ws)), icon: "openNew",
+      run: function() { if (dockWindow.goTo(ws)) d.launch(item.key) }
     }, menus.keepRow(item.key))
     function minimize(rows) { live(rows).forEach(function(w) { d.minimizeWindow(w) }) }
     out.push(choices.length === 1 ? { text: d.t("menu.minimize"), icon: "minimize", run: function() { minimize(choices) } } : {
       text: d.t("menu.minimize"), icon: "minimize",
       submenu: choices.map(function(row) {
-        return { text: row.title, checked: row.focused, run: function() { minimize([row]) } }
+        return { text: row.title, toplevel: row.toplevel, run: function() { minimize([row]) } }
       }).concat([{ header: "" }, { text: d.t("menu.minimizeAll", choices.length), icon: "minimize", run: function() { minimize(choices) } }])
     }, {
       text: choices.length === 1 ? d.t("menu.close") : d.t("menu.closeAll", choices.length),
       icon: choices.length === 1 ? "close" : "closeAll",
       run: function() { d.closeWindows(item, ws) }
     })
-    menus.show(anchor, out, { key: item.key, ws: ws })
+    menus.show(anchor, out, { key: item.key, ws: ws, choices: choices })
   }
 
   function keepRow(key) {
     var d = menus.dock
-    return { text: d.t("menu.keep"), icon: "pin", checked: d.pinned(key), run: function() { d.togglePin(key) } }
+    return { text: d.t("menu.keep"), icon: "pin", checked: () => d.pinned(key), run: function() { d.togglePin(key) } }
   }
 
   // At the front of the dock, it stands for all its windows, which are on other
   // displays.
   function openPin(anchor, key) {
     var d = menus.dock
-    function live() { return d.windows.filter(function(w) { return w.key === key }) }
-    var windows = live(), here = dockWindow.monitorWs
+    var windows = d.windows.filter(function(w) { return w.key === key }), here = dockWindow.monitorWs
     var choices = Windows.windowChoices(windows)
     var out = !choices.length ? [] : [{ header: d.t("menu.windows") }].concat(choices.map(function(row, i) {
-      return { text: row.title || d.t("menu.window", i + 1), checked: row.focused, run: function() {
-        var window = live().find(function(w) { return w.toplevel === row.toplevel })
-        if (window) d.focusWindow(window)
+      return { text: row.title || d.t("menu.window", i + 1), toplevel: row.toplevel, run: function() {
+        d.focusWindow(Windows.liveWindows([row], d.windows, key, null)[0])
       } }
     }), [{ header: "" }])
-    out.push({ text: windows.length ? d.t("menu.newWindow", Workspaces.spaceSlot(here)) : d.t("menu.open"), icon: "openNew",
-      run: function() { d.launch(key) } }, menus.keepRow(key))
+    out.push({ text: windows.length ? d.t("menu.newWindow", dockWindow.workspaceLabel(here)) : d.t("menu.open"), icon: "openNew",
+      run: function() { if (dockWindow.goTo(here)) d.launch(key) } }, menus.keepRow(key))
     dockWindow.closeFolder()
-    menus.show(anchor, out, { pin: key })
+    menus.show(anchor, out, { pin: true, key: key, ws: null, choices: choices })
   }
 
   // The agents herdr runs in a terminal, or T3 Code's latest threads, each of
@@ -174,50 +179,67 @@ Item {
 
   // ---- a minimized window -------------------------------------------------------
 
+  // A dock can disappear with its screen. Compare the name the menu
+  // showed, and let the binding settle before closing clears its owner.
+  readonly property string restoreOutput: owner?.window && Workspaces.canVisit(owner.window.originWs)
+    ? dock.dockForWorkspace(owner.window.originWs)?.screen?.name || "" : ""
+  onRestoreOutputChanged: if (owner?.window && owner.output !== restoreOutput) Qt.callLater(menus.check)
+
   function openMinimized(anchor, win) {
     var d = menus.dock, here = dockWindow.monitorWs, from = win.originWs
+    const destination = Workspaces.canVisit(from) ? d.dockForWorkspace(from) : null
     var out = win.title ? [{ header: win.title }] : []
-    out.push({ text: d.t("menu.restoreHere"), icon: "window", defaultAction: true, run: function() { d.restoreMinimized(win, here) } })
-    if (Workspaces.canVisit(from) && from !== here)
-      out.push({ text: d.t("menu.restoreToSpace", Workspaces.spaceSlot(from)), icon: "bring", run: function() { d.restoreMinimized(win, from) } })
+    out.push({ text: d.t("menu.restoreHere"), icon: "window", defaultAction: true, run: function() { d.restoreMinimized(win, dockWindow.monitorWs) } })
+    if (Workspaces.canVisit(from) && from !== here) {
+      const label = destination && destination !== dockWindow && destination.screen
+        ? d.t("menu.restoreOnDisplay", destination.workspaceLabel(from), destination.screen.name)
+        : d.t("menu.restoreToSpace", dockWindow.workspaceLabel(from))
+      out.push({ text: label, icon: "bring", run: function() { d.restoreMinimized(win, from) } })
+    }
     out.push({ header: "" }, { text: d.t("menu.close"), icon: "close", run: function() { d.closeMinimized(win) } })
     dockWindow.closeFolder()
-    menus.show(anchor, out, { window: win })
+    menus.show(anchor, out, { window: win, output: destination?.screen?.name || "" })
   }
 
   // ---- a folder -----------------------------------------------------------------
 
-  function openFolder(icon) {
+  function openFolder(icon, anchor) {
     var d = menus.dock, folder = icon.folder, index = icon.index
-    function current() { return d.config.folders[index] && d.config.folders[index].path === folder.path }
+    // Two shortcuts can share a path. A settings reload can put the
+    // other one at this index while the menu is still on screen.
+    const entry = { kind: "folder", index: index }
+    const key = menus.overflowKey(entry, folder)
+    function current() { return !!d.files && key === menus.overflowKey(entry, d.config.folders[index]) }
     function pick(name, values) {
       return values.map(function(value) {
         var patch = {}
         patch[name] = value
-        return { text: d.t("folder." + name + "." + value), checked: folder[name] === value,
+        return { text: d.t("folder." + name + "." + value), checked: () => folder[name] === value,
           run: function() { if (current()) d.editFolder(index, patch) } }
       })
     }
     dockWindow.closeFolder()
-    menus.show(icon, [].concat(
+    menus.show(anchor || icon, [].concat(
       { header: d.t("folder.sortBy") }, pick("sort", Folders.FOLDER_SORTS),
       { header: d.t("folder.displayAs") }, pick("display", Folders.FOLDER_DISPLAYS),
       { header: d.t("folder.viewAs") }, pick("view", Folders.FOLDER_VIEWS),
       { header: "" },
-      { text: d.t("folder.openInFiles"), icon: "reveal", run: function() { d.files.open(folder.path) } },
-      { text: d.t("folder.remove"), icon: "remove", run: function() { if (current()) d.editFolder(index, null) } }))
+      { text: d.t("folder.openInFiles"), icon: "reveal", run: function() { if (current()) d.files.open(folder.path) } },
+      { text: d.t("folder.remove"), icon: "remove", run: function() { if (current()) d.editFolder(index, null) } }),
+      { folder: true, current: current })
   }
 
   // ---- the dock itself ----------------------------------------------------------
 
   function openSettings(anchor) {
-    var d = menus.dock, smart = d.config.autohide === "smart"
+    var d = menus.dock
+    function smart() { return d.config.autohide === "smart" }
     menus.show(anchor, [
       { text: d.t("settings.position"), icon: "move", submenu: d.positions.map(function(edge) {
-        return { text: d.t("settings.option." + edge), checked: edge === dockWindow.position,
+        return { text: d.t("settings.option." + edge), checked: () => edge === dockWindow.position,
           run: function() { d.setOption("position", edge) } }
       }) },
-      { text: d.t("menu.autohideSmart"), icon: "hide", checked: smart, run: function() { d.setOption("autohide", smart ? "off" : "smart") } },
+      { text: d.t("menu.autohideSmart"), icon: "hide", checked: smart, run: function() { d.setOption("autohide", smart() ? "off" : "smart") } },
       { text: d.t("menu.settings"), icon: "settings", run: function() { d.settingsOpen = true } }
     ])
   }
@@ -229,13 +251,13 @@ Item {
 
   // ---- what doesn't fit -----------------------------------------------------------
 
-  function toggleOverflow() {
-    var opening = !menus.overflowOpen
+  function toggleOverflow(anchor) {
+    var opening = menus.listAnchor !== anchor
     menus.close()
     dockWindow.closeFolder()
     dockWindow.closePreview()
     dockWindow.hovered = null
-    menus.overflowOpen = opening
+    if (opening) menus.listAnchor = anchor
   }
 
   // The rows are places in the dock ({ kind, key, index }, Fit.hidden), and
@@ -262,44 +284,45 @@ Item {
   }
   function overflowIcon(entry, item) {
     if (!item) return ""
-    return entry.kind === "folder" ? menus.dock.files.folderIcon(item.icon) : item.key ? menus.dock.iconFor(item.key) : ""
+    if (entry.kind === "folder") return menus.dock.files?.folderIcon(item.icon) || ""
+    return item.key ? menus.dock.iconFor(item.key) : ""
   }
   function overflowLabel(entry, item) {
     var d = menus.dock
-    if (entry.kind === "button") return d.t("overflow.apps")
-    if (entry.kind === "workspace") return d.t("overflow.workspace", Workspaces.spaceSlot(entry.key))
+    if (entry.kind === "button") return d.appsButtonName
+    if (entry.kind === "workspace") return dockWindow.workspaceName(entry.key)
     if (!item) return ""
     if (entry.kind === "pin") return d.nameFor(item.key)
-    if (entry.kind === "app") return d.t("overflow.app", Workspaces.spaceSlot(entry.key), d.nameFor(item.key))
+    if (entry.kind === "app") return d.t("overflow.app", dockWindow.workspaceLabel(entry.key), d.nameFor(item.key))
     if (entry.kind === "minimized") return Windows.minimizedTooltip(item.key ? d.nameFor(item.key) : "", item.title)
-    return item.name || item.path
+    return d.folderLabels[entry.index] || item.name || item.path
   }
   // context: a right click.
   function overflowRun(entry, context, value) {
-    if (!menus.overflowOpen) return
+    if (!menus.overflowOpen || menus.contextOpen) return
     var d = menus.dock
     // A focus change makes new objects between press and release, so go by the
     // key but act on what is there now.
     var item = menus.overflowValue(entry), key = menus.overflowKey(entry, value)
     if (!key || key !== menus.overflowKey(entry, item)) { menus.close(); return }
-    // Its own menu takes over the keyboard, so this one closes only for a click.
-    if (!context) menus.close()
+    // A folder takes the keyboard before it closes this list.
+    if (!context && entry.kind !== "folder") menus.close()
     if (entry.kind === "app") {
-      if (context) menus.openApp(menus.overflowButton, item, Number(entry.key))
+      if (context) menus.openApp(menus.listAnchor, item, Number(entry.key))
       else d.activate(item)
     } else if (entry.kind === "pin") {
-      if (context) menus.openPin(menus.overflowButton, item.key)
+      if (context) menus.openPin(menus.listAnchor, item.key)
       else d.openPin(item.key, dockWindow.monitorWs)
     } else if (entry.kind === "minimized") {
-      if (context) menus.openMinimized(menus.overflowButton, item)
+      if (context) menus.openMinimized(menus.listAnchor, item)
       else d.restoreMinimized(item, dockWindow.monitorWs)
     } else if (entry.kind === "folder") {
       var icon = dockWindow.folderIcon(entry.index)
       if (!icon) menus.close()
-      else if (context) menus.openFolder(icon)
+      else if (context) menus.openFolder(icon, menus.listAnchor)
       else dockWindow.toggleFolder(icon)
-    } else if (context) menus.openSettings(menus.overflowButton)
-    else if (entry.kind === "workspace") d.goTo(Number(entry.key))
+    } else if (context) menus.openSettings(menus.listAnchor)
+    else if (entry.kind === "workspace") dockWindow.goTo(Number(entry.key))
     else d.openApps()
   }
 }

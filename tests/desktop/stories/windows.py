@@ -34,6 +34,17 @@ assert tiled_order() == before
 address = next(c["address"] for c in clients() if c["title"] == first)
 dispatch(f'hl.dsp.focus({{ window = "address:{address}" }})')
 until(lambda: marked(first))
+# Two activations in the same event loop turn must take two steps even
+# though Wayland hasn't reported the first focus change yet.
+click(app("htop")); until(focused, "htop"); until(lambda: marked(None))
+run("""(() => {
+    const item = dock.dockWindows[0].sectionsById[1].items.find(i => i.key === "foot")
+    dock.activate(item)
+    dock.activate(item)
+    return true
+})()""")
+until(focused, terminals[1]); until(lambda: marked(terminals[1]))
+assert tiled_order() == before
 click(app("nvim", 3)); until(focused, "nvim"); assert workspace() == 3
 click(spot("Section", ws=1)); until(workspace, 1); goto(2)
 picture("two")

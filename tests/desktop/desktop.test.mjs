@@ -12,7 +12,7 @@ const here = fileURLToPath(new URL("./", import.meta.url))
 const lacking = ["bwrap", "sway", "Hyprland", "quickshell", "foot", "wtype", "grim", "python3"].filter(p => !existsSync("/usr/bin/" + p))
 if (!existsSync("/usr/share/omarchy/shell")) lacking.push("Omarchy")
 
-// A story runs two compositors, the shell and up to 34 clients.
+// A story runs two compositors, the shell and up to 47 clients.
 const jobs = Number(process.env.DOCKSIDE_DESKTOP_JOBS)
 const concurrency = Math.min(Number.isSafeInteger(jobs) && jobs > 0 ? jobs : 2, Math.ceil(availableParallelism() / 3))
 describe("on a desktop", { skip: lacking.length > 0 && "requires " + lacking.join(", "), concurrency }, () => {

@@ -13,8 +13,8 @@ Item {
   width: dockWindow.cellWidth
   height: dockWindow.cellHeight
   Accessible.role: Accessible.Button
-  Accessible.name: dock.t("overflow.apps")
-  Accessible.onPressAction: dock.openApps()
+  Accessible.name: dock.appsButtonName
+  Accessible.onPressAction: if (visible && enabled && dockWindow.shown && !dockWindow.fitFrozen) dock.openApps()
 
   // Dragging the button moves the whole dock. Leave it on its original
   // edge until the drop so it keeps the grab.
@@ -29,6 +29,7 @@ Item {
   Loader {
     active: button.moving
     sourceComponent: PanelWindow {
+      id: outline
       screen: button.dockWindow.screen
       WlrLayershell.namespace: "dockside-move"
       WlrLayershell.layer: WlrLayer.Overlay
@@ -37,20 +38,31 @@ Item {
       exclusionMode: ExclusionMode.Ignore
       color: "transparent"
       anchors {
-        left: button.moveEdge === "left"
+        left: button.moveEdge !== "right"
         right: button.moveEdge === "right"
-        top: button.moveEdge === "top"
+        top: button.moveEdge !== "bottom"
         bottom: button.moveEdge === "bottom"
       }
-      readonly property bool vertical: anchors.left || anchors.right
-      readonly property int gap: button.dockWindow.edgeGap
-      readonly property int length: button.dockWindow.fit.width
-      readonly property int depth: button.dockWindow.dockThickness
-      implicitWidth: screen ? Math.min(screen.width, (vertical ? depth : length) + 2 * gap) : 0
-      implicitHeight: screen ? Math.min(screen.height, (vertical ? length : depth) + 2 * gap) : 0
+      // A turn can compress a long row or let it grow again. Measure
+      // against the destination without refitting the dock under the grab.
+      readonly property var dockWindow: button.dockWindow
+      readonly property bool vertical: button.moveEdge === "left" || button.moveEdge === "right"
+      readonly property bool sameAxis: vertical === dockWindow.vertical
+      readonly property int gap: dockWindow.edgeGap
+      readonly property int room: sameAxis ? dockWindow.availableLength : dockWindow.edgeLength(vertical)
+      readonly property var plan: button.moveEdge === dockWindow.position ? dockWindow.fit : dockWindow.movedFit(vertical, room)
+      readonly property int depth: plan.slot + 2 * dockWindow.gap
+      readonly property int span: Math.min(room, plan.width + 2 * gap)
+      readonly property int start: (sameAxis ? dockWindow.startInset + dockWindow.rowOffset : dockWindow.barStart(vertical))
+        + Math.round((room - span) / 2)
+      margins.left: vertical ? 0 : start
+      margins.top: vertical ? start : 0
+      implicitWidth: vertical ? depth + 2 * gap : span
+      implicitHeight: vertical ? span : depth + 2 * gap
       Rectangle {
-        anchors.fill: parent
-        anchors.margins: button.dockWindow.edgeGap
+        anchors.centerIn: parent
+        width: outline.vertical ? outline.depth : outline.plan.width
+        height: outline.vertical ? outline.plan.width : outline.depth
         radius: button.dock.radius
         color: Util.alpha(button.dock.ink.accent, 0.18)
         border.color: button.dock.ink.accent
@@ -93,12 +105,17 @@ Item {
     cursorShape: button.moving ? Qt.ClosedHandCursor : Qt.PointingHandCursor
     acceptedButtons: Qt.LeftButton | Qt.RightButton
     property point start
+    property int pressButton: Qt.NoButton
     property bool dragged: false
     onPressed: function(event) {
-      if (!button.moving) { start = Qt.point(event.x, event.y); dragged = false }
+      if (pressButton !== Qt.NoButton) return
+      if (button.dockWindow.dragging) { event.accepted = false; return }
+      pressButton = event.button
+      start = Qt.point(event.x, event.y)
+      dragged = false
     }
     onPositionChanged: function(event) {
-      if (!(pressedButtons & Qt.LeftButton) || button.dockWindow.obscured) return
+      if (pressButton !== Qt.LeftButton || !(pressedButtons & Qt.LeftButton) || button.dockWindow.obscured) return
       if (!dragged && Math.hypot(event.x - start.x, event.y - start.y) >= Style.space(6)) {
         dragged = true
         button.dockWindow.resetInteraction()
@@ -106,17 +123,21 @@ Item {
       } else if (button.moving) button.track(event)
     }
     onReleased: function(event) {
-      if (event.button !== Qt.LeftButton || !button.moving) return
-      button.track(event)
-      const edge = button.moveEdge
-      button.moveEdge = ""
-      if (edge !== button.dockWindow.position) button.dock.setOption("position", edge)
+      if (event.button !== pressButton) return
+      pressButton = Qt.NoButton
+      if (button.moving) {
+        button.track(event)
+        const edge = button.moveEdge
+        button.moveEdge = ""
+        if (edge !== button.dockWindow.position) button.dock.setOption("position", edge)
+      } else if (!dragged && containsMouse) {
+        if (event.button === Qt.LeftButton) button.dock.openApps()
+        else button.dockWindow.menus.openSettings(button)
+      }
     }
-    onCanceled: button.moveEdge = ""
-    onClicked: function(event) {
-      if (dragged) return
-      if (event.button === Qt.LeftButton) button.dock.openApps()
-      else button.dockWindow.menus.openSettings(button)
+    onCanceled: {
+      pressButton = Qt.NoButton
+      button.moveEdge = ""
     }
   }
 }

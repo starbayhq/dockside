@@ -1,6 +1,6 @@
 #!/bin/bash
 # Copies files into a folder:
-#   copy-into.sh [--say <failed> <left over in %1>] <folder> <file>...
+#   copy-into.sh [--say <failed> <left over in %1>] [--entry <version>] <folder> <file>...
 # With --say it notifies the user itself, since it can outlive the dock.
 #
 # Stage each item on the destination filesystem. A competing drop, a directory
@@ -23,6 +23,22 @@ finish() {
   exit "$status"
 }
 trap finish EXIT
+
+# Only a drag from a Dockside folder carries a listing version. Its
+# watcher may not have seen a replacement yet when the button comes up.
+entry=""
+if [[ $1 == --entry ]]; then
+  [[ $# == 4 && $2 ]] || exit 1
+  entry=$2; shift 2
+fi
+check_entry() {
+  if [[ $entry == *-* ]]; then
+    # Like cp -rT, compare a symlink itself, not what it points to.
+    [[ $(stat -c '%d-%i' -- "$1") == "$entry" ]]
+  elif [[ $entry ]]; then
+    python3 -BIS "${BASH_SOURCE[0]%/*}/previews.py" check "$1" "$entry"
+  fi
+}
 
 dest=$1; shift
 [[ -d $dest && $# -gt 0 ]] || exit 1
@@ -54,7 +70,9 @@ for src in "$@"; do
     relative=$(realpath -e --relative-base="$src" -- "$dest")
     [[ $relative == /* ]] || exit 1
   fi
+  check_entry "$src"
   cp -rT -- "$src" "$stage/item"
+  check_entry "$src"
   [[ $dest -ef $requested && ( -e $stage/item || -L $stage/item ) ]] || exit 1
 
   stem=$name; ext=""

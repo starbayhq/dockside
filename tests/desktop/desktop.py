@@ -255,6 +255,22 @@ def query(*args):
 def run(code): return query("run", f"({code})")
 
 
+def action(name, signal="pressAction"):
+    return run(f"""(() => {{
+        function find(item) {{
+            if (!item.visible || !item.enabled) return false
+            if (["AppsButton", "IconMouse", "MouseArea", "MinimizedTile"].includes(named(item))
+                    && !item.Accessible.ignored && item.Accessible.name === {json.dumps(name)}) {{
+                item.Accessible.{signal}()
+                return true
+            }}
+            for (const child of item.children) if (find(child)) return true
+            return false
+        }}
+        return find(dock.dockWindows[0].contentItem)
+    }})()""")
+
+
 SPACE = {"DockWindow": "dockside", "Overlay": "dockside-overlay", "SettingsPanel": "dockside-settings",
          "OverlayWindow": "omarchy-dock-apps"}
 

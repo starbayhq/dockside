@@ -4,7 +4,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { execFileSync, spawnSync } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, truncateSync,
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, truncateSync,
   utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -55,6 +55,11 @@ test("worker handles newline names, hidden entries, subfolders, errors and empty
   assert.equal(result.items[2].path, join(dir, name))
   assert.equal(result.items[2].size, 5)
   const node = path => { const at = statSync(path); return at.dev + "-" + at.ino }
+  assert.equal(result.items[0].node, node(sub))
+  assert.equal(result.items[1].node, node(sub))
+  const link = lstatSync(join(dir, "linked"))
+  assert.equal(result.items[1].link, link.dev + "-" + link.ino)
+  assert.equal(result.items[1].key, undefined)
   assert.deepEqual(scan("name", 120, sub), { count: 0, items: [], partial: false, failed: false, there: "", node: node(sub) })
   // Without the folder, the nearest one above it is watched.
   for (const bad of [join(dir, "missing"), join(dir, "missing/deeper/still"), join(dir, name)]) {
@@ -124,7 +129,7 @@ class Entry:
     def is_symlink(self):
         return False
     def stat(self):
-        return types.SimpleNamespace(st_mode=0o040755, st_size=0, st_mtime_ns=self.stamp)
+        return types.SimpleNamespace(st_mode=0o040755, st_size=0, st_mtime_ns=self.stamp, st_dev=1, st_ino=2)
 def entries():
     # Several batches share a date. The newest file is encountered last.
     for i in range(2000, 0, -1):
@@ -292,6 +297,20 @@ test("a same-size rewrite with restored mtime invalidates the desktop thumbnail 
   writeFileSync(join(cache, "dockside/thumbs", changed.key + ".png"), wide)
   utimesSync(desktop, 1, Math.ceil(Date.now() / 1000) + 1)
   assert.equal(scan().items[0].thumb, "local")
+})
+
+test("text previews stop before a split UTF-8 character and still flag malformed input", t => {
+  const { dir, scan, preview } = fixture(t)
+  function read(data) {
+    writeFileSync(join(dir, "sample.txt"), data)
+    return JSON.parse(preview(scan().items[0], "text")).text
+  }
+  for (const letter of ["ż", "界", "🌿"]) {
+    const prefix = "a".repeat(32769 - Buffer.byteLength(letter))
+    assert.equal(read(prefix + letter + "b").length, prefix.length)
+    assert.equal(read(prefix.slice(1) + letter).endsWith(letter), true)
+  }
+  assert.equal(read(Buffer.from([97, 0xc4, 98, 0xc4])), "a�b�")
 })
 
 test("previews reject replaced files, symlinks, pipes, oversized and binary input", t => {

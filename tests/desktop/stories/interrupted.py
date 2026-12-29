@@ -35,6 +35,28 @@ click(text("a.txt")); until(asked, [f"xdg-open {HOME}/Downloads/a.txt"]); until(
 # The folder changes while a file is dragged out of it, onto another folder: the drag goes on, and the dock after it.
 os.makedirs(HOME + "/Into"); run("dock.addFolder('~/Into')"); until(lambda: len(rects("FolderIcon")), 2)
 busy = lambda: run("[dock.dockWindows[0].draggingOut, dock.dockWindows[0].folderOpen, dock.dockWindows[0].fitFrozen]")
+# A same-name replacement after pickup can't stand in for the file.
+# Release immediately, before the directory watch has time to rescan.
+records("omarchy-notification-send"); os.remove(HOME + "/asked")
+click(spot("FolderIcon")); until(opened)
+drag(text("a.txt"), spot("FolderIcon", 1), drop=False)
+until(lambda: run("dock.dockWindows[0].fileDrop.target?.folder.path"), "~/Into")
+os.replace(put("changed", "other\n"), HOME + "/Downloads/a.txt")
+pointer.button(0); until(busy, [False] * 3)
+until(asked, ["omarchy-notification-send Some files could not be copied."])
+assert not os.listdir(HOME + "/Into")
+away()
+
+# A directory of the same name can't take the pending shortcut either.
+click(spot("FolderIcon")); until(opened)
+drag(text("Sub"), spot("AppsButton"), drop=False)
+until(lambda: run("dock.dockWindows[0].fileDrop.adds"))
+os.rename(HOME + "/Downloads/Sub", HOME + "/Downloads/old")
+os.mkdir(HOME + "/Downloads/Sub")
+pointer.button(0); until(busy, [False] * 3)
+stays(lambda: len(saved()["folders"]), 2, .3)
+away()
+
 for n, many in enumerate((1, 9)): # Still a fan, then too many for one.
     name = ("a.txt", "z.txt")[n]
     click(spot("FolderIcon")); until(opened); at = text(name); sleep(.3)
@@ -45,7 +67,7 @@ for n, many in enumerate((1, 9)): # Still a fan, then too many for one.
 run("dock.editFolder(1, null)"); until(lambda: len(rects("FolderIcon")), 1); sleep(.5)
 
 # A copy goes on when the folder leaves the dock, and says so if it fails.
-records("omarchy-notification-send"); os.remove(HOME + "/asked")
+os.remove(HOME + "/asked")
 put("bin/cp", '#!/bin/bash\nsleep .6\nexec /usr/bin/cp "$@"\n', 0o755)
 def copy(*names): run("dock.files.copyInto(dock.config.folders[0], %s)" % json.dumps([put(f"other/{n}", n) for n in names]))
 def there(): return sorted(n for n in os.listdir(HOME + "/Downloads") if n in ("one", "two", "three") or n.startswith("."))

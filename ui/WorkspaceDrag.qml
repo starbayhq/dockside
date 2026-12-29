@@ -26,7 +26,7 @@ Item {
   readonly property int duration: dock.duration(180)
 
   function start(item, at) {
-    if (source || dock.spaces.reordering || dockWindow.dragging || item.gone) return
+    if (source || dock.spaces.reordering || dockWindow.dragging || item.gone || !dockWindow.canDropOn(item.ws)) return
     dockWindow.dropLeaving(true)
     dockWindow.menus.close()
     dockWindow.closeFolder()
@@ -61,7 +61,8 @@ Item {
   function path(target) {
     var ids = []
     for (var i = 0; i < sections.count; i++) ids.push(sections.itemAt(i).ws)
-    return Workspaces.workspacePath(ids, from, target)
+    const path = Workspaces.workspacePath(ids, from, target)
+    return path.every(id => dockWindow.canDropOn(id)) ? path : []
   }
 
   function shift(index) {
@@ -75,7 +76,7 @@ Item {
   function release() {
     if (!held) return
     held = false
-    if (source && valid && from !== to && dock.spaces.reorder(path(to))) return
+    if (source && valid && from !== to && dock.spaces.reorder(path(to), dockWindow.screen?.name)) return
     cancel()
   }
 

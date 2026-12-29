@@ -2,7 +2,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { execFile, execFileSync, spawnSync } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync,
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync,
   writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -40,6 +40,40 @@ test("folder drops never clobber files, merge directories or follow a destinatio
   assert.equal(readlinkSync(join(dest, ".config")), "folder")
   assert.equal(readFileSync(join(dest, ".config 2"), "utf8"), "hidden")
   assert.ok(!readdirSync(dest).some(f => f.startsWith(".dockside-") || f === "absent" || f === "name 4.txt"))
+})
+
+test("an internal drop checks the file again before publishing its staged copy", t => {
+  const { dir, dest } = fixture(t)
+  const file = join(dir, "picked.txt")
+  writeFileSync(file, "before")
+  const list = fileURLToPath(new URL("../../scripts/list-folder.py", import.meta.url))
+  const { items } = JSON.parse(execFileSync("python3", ["-BIS", list, dir, "name", "120"]))
+  const version = items.find(i => i.name === "picked.txt").key
+  const args = [copy, "--entry", version, dest, file]
+  // Change the original while cp is running, after the initial check.
+  writeFileSync(join(dir, "cp"), '#!/bin/sh\nprintf "after" > "$HOME/picked.txt"\nexec /usr/bin/cp "$@"\n', { mode: 0o700 })
+  const result = spawnSync("bash", args, { env: { HOME: dir, PATH: dir + ":/usr/bin" }, timeout: 5000 })
+  assert.equal(result.status, 1)
+  assert.equal(readFileSync(file, "utf8"), "after")
+  assert.deepEqual(readdirSync(dest), [])
+})
+
+test("an internal drop of a directory checks its identity, not changes to its contents", t => {
+  const { dir, dest } = fixture(t)
+  const folder = join(dir, "folder")
+  mkdirSync(folder)
+  const { dev, ino } = statSync(folder)
+  const args = [copy, "--entry", dev + "-" + ino, dest, folder]
+  writeFileSync(join(folder, "child"), "added")
+  execFileSync("bash", args)
+  assert.equal(readFileSync(join(dest, "folder/child"), "utf8"), "added")
+  renameSync(folder, join(dir, "old"))
+  symlinkSync("old", folder)
+  assert.equal(spawnSync("bash", args, { timeout: 5000 }).status, 1)
+  assert.deepEqual(readdirSync(dest), ["folder"])
+  const link = lstatSync(folder)
+  execFileSync("bash", [copy, "--entry", link.dev + "-" + link.ino, dest, folder])
+  assert.equal(readlinkSync(join(dest, "folder 2")), "old")
 })
 
 test("concurrent folder drops publish each source under a separate name", async t => {

@@ -25,6 +25,9 @@ goto(3); until(lambda: run("dock.activeWs"), 3); until(up, False)
 sleep(.2); assert run("root.frames") == []
 run("root.frames = null")
 latest = window("htop", 3)
+# The narrow gap between two tiled windows can't fit even one button.
+until(lambda: run("dock.places.filter(p => p.ws === 3 && p.size).length"), 2)
+until(lambda: run("dock.dockWindows[0].deferRows"))
 other.terminate()
 until(lambda: run("dock.windows.map(w => w.key).sort()"), ["foot", "htop"])
 until(lambda: run("!dock.placingWindows && dock.windows.every(w => w.pid > 1)"))
@@ -56,3 +59,18 @@ save(autohide="always", onboardingSeen=True); sleep(.5)
 dispatch('hl.dsp.window.float({ action = "on" })'); dispatch('hl.dsp.window.move({ x = 300, y = 50 })'); sleep(.5)
 save(autohide="smart", onboardingSeen=True); until(up)
 dispatch('hl.dsp.window.move({ x = 300, y = 335 })'); until(up, False)
+
+# The Quake console drops down over the normal workspace. Only the
+# edge it covers should hide, and closing it must restore the dock.
+dispatch('hl.dsp.window.move({ x = 300, y = 4 })'); until(up)
+run('dock.setOption("position", "top")'); until(up, False)
+dispatch('hl.dsp.window.move({ workspace = "special:qconsole", follow = false })')
+until(lambda: "special:qconsole" in spaces()); until(up)
+dispatch('hl.dsp.workspace.toggle_special("qconsole")'); until(up, False)
+run('dock.setOption("position", "bottom")')
+until(lambda: run("dock.position"), "bottom")
+until(lambda: run("!dock.dockWindows[0].covered && !dock.dockWindows[0].revealed"))
+assert up()
+dispatch('hl.dsp.window.fullscreen({ mode = "fullscreen" })')
+until(lambda: run("dock.dockWindows[0].fullscreen")); assert not up()
+dispatch('hl.dsp.workspace.toggle_special("qconsole")'); until(up)

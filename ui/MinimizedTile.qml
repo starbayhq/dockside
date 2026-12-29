@@ -23,6 +23,16 @@ Item {
   readonly property bool shown: index < group.visibleCount && !!win
   visible: shown
   enabled: !leaving && !group.folded && group.unfold === 1
+  Accessible.role: Accessible.Button
+  Accessible.name: tooltip
+  Accessible.ignored: !enabled
+  Accessible.onPressAction: if (visible && enabled && dockWindow.shown && !dockWindow.fitFrozen) restore()
+
+  function restore() {
+    if (!win || leaving) return
+    dockWindow.leaveIcon(tile)
+    dock.restoreMinimized(win, dockWindow.monitorWs)
+  }
 
   // ---- its place --------------------------------------------------------------------
 
@@ -60,7 +70,7 @@ Item {
   // Taking the row out of the model from within its own change can crash Qt.
   function forgetLater() {
     var w = dockWindow, k = key
-    Qt.callLater(function() { if (w) w.forgetMinimized(k) })
+    Qt.callLater(function() { if (w && w.ready) w.forgetMinimized(k) })
   }
   NumberAnimation {
     id: growth
@@ -235,11 +245,11 @@ Item {
     hoverEnabled: true
     cursorShape: Qt.PointingHandCursor
     acceptedButtons: Qt.LeftButton | Qt.RightButton
+    onPressed: function(event) { if (tile.dockWindow.dragging) event.accepted = false }
     onClicked: function(event) {
       if (!tile.win || tile.leaving) return
-      tile.dockWindow.leaveIcon(tile)
       if (event.button === Qt.RightButton) tile.dockWindow.menus.openMinimized(tile, tile.win)
-      else tile.dock.restoreMinimized(tile.win, tile.dockWindow.monitorWs)
+      else tile.restore()
     }
   }
 }

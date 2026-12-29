@@ -11,7 +11,6 @@ Item {
   property string agentState: ""
   // One of its apps asks for attention: the whole stack hops.
   property bool urgent: false
-  signal clicked()
 
   readonly property int small: Fit.stackSize(dockWindow.iconSize)
   readonly property int step: Fit.stackStep(small)
@@ -83,11 +82,5 @@ Item {
     x: stack.dockWindow.vertical ? cross : start
     y: stack.dockWindow.vertical ? start : cross
     z: 5
-  }
-
-  MouseArea {
-    anchors.fill: parent
-    cursorShape: Qt.PointingHandCursor
-    onClicked: stack.clicked()
   }
 }

@@ -26,6 +26,28 @@ function folders(raw) {
   })
 }
 
+// When two names match, include just enough of each path to tell them
+// apart. Keep custom names and the configured paths themselves intact.
+function folderLabels(folders) {
+  var byName = new Map()
+  var paths = folders.map(function(f) {
+    var path = f.path.replace(/\/+$/, "") || "/"
+    if (!byName.has(f.name)) byName.set(f.name, new Set())
+    byName.get(f.name).add(path)
+    return path
+  })
+  return folders.map(function(f, i) {
+    var same = byName.get(f.name), path = paths[i]
+    if (same.size === 1) return f.name || path
+    var others = Array.from(same).filter(function(p) { return p !== path })
+    var slash = path.lastIndexOf("/")
+    while (slash > 0 && others.some(function(p) { return p.endsWith(path.slice(slash)) }))
+      slash = path.lastIndexOf("/", slash - 1)
+    var label = slash > 0 ? path.slice(slash + 1) : path
+    return path.endsWith("/" + f.name) ? label : f.name + " · " + label
+  })
+}
+
 // Your own folders are drawn like in Files.
 function placeIcon(path) {
   var place = /^(?:~|\/home\/[^\/]+)\/(Download|Documents|Pictures|Music|Videos)s?\/?$/.exec(path)
@@ -115,6 +137,8 @@ function parseListing(text, dir, limit) {
     if (!item || typeof item.name !== "string" || !item.name || item.name.length > 255 ||
         item.name[0] === "." || /[\/\0]/.test(item.name) || typeof item.dir !== "boolean" ||
         !Number.isInteger(item.size) || item.size < 0 ||
+        (item.node !== undefined && (item.key !== undefined || typeof item.node !== "string" || !/^\d+-\d+$/.test(item.node))) ||
+        (item.link !== undefined && (!item.node || typeof item.link !== "string" || !/^\d+-\d+$/.test(item.link))) ||
         (item.key !== undefined && (item.dir || typeof item.key !== "string" || !/^[a-f0-9]{32}$/.test(item.key))) ||
         (item.thumb !== undefined && (!item.key || typeof item.thumb !== "string" ||
           item.thumb !== "local" && !/^(?:normal|large|x-large|xx-large)\/[a-f0-9]{32}\.png$/.test(item.thumb)))) return failed
@@ -129,11 +153,23 @@ function parseListing(text, dir, limit) {
 
 // Thumbnail availability can change between scans of the same files.
 function sameFolderEntry(a, b) {
-  return a === b || !!a && !!b && a.path === b.path && a.dir === b.dir && a.size === b.size && a.key === b.key
+  return a === b || !!a && !!b && a.path === b.path && a.dir === b.dir && a.size === b.size
+    && a.key === b.key && a.node === b.node && a.link === b.link
 }
 
 function sameFolderRows(before, after) {
   return before.length === after.length && before.every(function(e, i) { return sameFolderEntry(e, after[i]) })
+}
+
+// Move along the files, or by whole rows. At a short last row land on
+// the last file when the old column no longer exists.
+function fileStep(index, count, columns, across, down) {
+  if (!count) return -1
+  if (index < 0) return (across || down) < 0 ? count - 1 : 0
+  if (across) return Math.max(0, Math.min(count - 1, index + across))
+  var lastRow = Math.floor((count - 1) / columns)
+  var row = Math.max(0, Math.min(lastRow, Math.floor(index / columns) + down))
+  return Math.min(count - 1, row * columns + index % columns)
 }
 
 function previewCommand(script, folder, args, look) {
@@ -148,6 +184,38 @@ function fileLabel(name) {
   return /[\r\n\t\u2028\u2029]/.test(s)
     ? s.replace(/\r\n|[\n\r\u2028\u2029]/g, "↵").replace(/\t/g, "⇥")
     : s
+}
+
+// Reserve a readable name for this folder, then the root and as many
+// nearby parents as fit. Spend spare space on the current folder first.
+function breadcrumbs(root, trail, room, gap, minimum, measure) {
+  var parts = []
+  room = Math.max(0, room)
+  function add(depth, index) {
+    var name = fileLabel(depth ? trail[depth - 1].name : root)
+    var natural = Math.ceil(measure(name))
+    var width = Math.min(natural, minimum)
+    if (parts.length) {
+      if (room < gap + width) return false
+      room -= gap
+    } else width = Math.min(width, room)
+    parts.splice(index, 0, { depth, name, width, natural })
+    room -= width
+    return true
+  }
+  add(trail.length, 0)
+  if (trail.length && add(0, 0)) {
+    for (var depth = trail.length - 1; depth > 0; --depth)
+      if (!add(depth, 1)) break
+  }
+  for (var i = parts.length - 1; i >= 0; --i) {
+    var part = parts[i]
+    var extra = Math.min(room, part.natural - part.width)
+    part.width += extra
+    room -= extra
+    part.skipped = i > 0 && part.depth > parts[i - 1].depth + 1
+  }
+  return parts
 }
 
 function fileUrl(path) {

@@ -72,12 +72,24 @@ function liveMinimized(original, minimizedList) {
   return null
 }
 
-// A menu can outlive a window, or even its address.
+// A menu can outlive a window, or even its address. A pin spans every
+// workspace (ws === null).
 function liveWindows(original, windows, key, ws) {
   var handles = new Set(original.map(function(w) { return w.toplevel }))
   return windows.filter(function(w) {
-    return w.toplevel && handles.has(w.toplevel) && w.key === key && w.ws === ws
+    return w.toplevel && handles.has(w.toplevel) && w.key === key && (ws === null || w.ws === ws)
   })
+}
+
+// A new window changes the choices and the Close all count too. A focus
+// change that only reorders the same windows can keep the menu open.
+function sameChoices(original, windows, key, ws) {
+  var remaining = new Set(original.map(function(w) { return w.toplevel }))
+  for (var i = 0; i < windows.length; i++) {
+    var w = windows[i]
+    if (w.key === key && (ws === null || w.ws === ws) && !remaining.delete(w.toplevel)) return false
+  }
+  return remaining.size === 0
 }
 
 // The window a click on an app brings forward: the one after the focused one,
@@ -110,24 +122,44 @@ function windowMarks(windows, hidden) {
 // tells the window even if another one takes its address.
 function windowChoices(windows) {
   return windows.map(function(w) {
-    return { toplevel: w.toplevel, title: clip(w.toplevel && w.toplevel.title, 128), focused: w.focused }
+    return { toplevel: w.toplevel, title: clip(w.toplevel && w.toplevel.title, 128) }
   })
 }
 
-// Intersect the selected edge strip with windows in logical layout coordinates.
-function coversEdge(windows, area, edge, depth, ws, monitor) {
+// Special workspaces can share a negative ID. Only the one visible
+// over this display's normal workspace participates in hiding.
+function visibleOn(w, ws, monitor) {
+  if (w.monitor && w.monitor !== monitor) return false
+  if (!w.special) return w.ws === ws
+  var active = monitor?.lastIpcObject?.specialWorkspace?.name
+  return !!active && (w.special === active || w.special === "special:" + active)
+}
+
+// How far the dock can extend either way from its center before it
+// meets a window, in logical pixels. Ignore the current slide and fold.
+function edgeClearance(windows, area, edge, depth, center, ws, monitor) {
   var x = area.x, y = area.y, right = x + area.width, bottom = y + area.height
+  var vertical = edge === "left" || edge === "right"
+  var middle = vertical ? y + center : x + center
+  var room = Infinity
   if (edge === "left") right = Math.min(right, x + depth)
   else if (edge === "right") x = Math.max(x, right - depth)
   else if (edge === "top") bottom = Math.min(bottom, y + depth)
   else y = Math.max(y, bottom - depth)
   for (var i = 0; i < windows.length; i++) {
     var w = windows[i]
-    if (ws !== undefined && (w.ws !== ws || (w.monitor && w.monitor !== monitor))) continue
-    if (w.at && w.size && w.at[0] + w.size[0] > x && w.at[0] < right
-        && w.at[1] + w.size[1] > y && w.at[1] < bottom) return true
+    if (!w.at || !w.size || w.size[0] <= 0 || w.size[1] <= 0) continue
+    if (w.at[0] + w.size[0] <= x || w.at[0] >= right || w.at[1] + w.size[1] <= y || w.at[1] >= bottom) continue
+    // A floating window can straddle two displays. Scrolled tiles and
+    // windows on a workspace no longer in view must not cross that seam.
+    if (w.monitor && w.monitor !== monitor) {
+      if (!w.floating || !visibleOn(w, w.monitor.activeWorkspace?.id, w.monitor)) continue
+    } else if (!visibleOn(w, ws, monitor)) continue
+    var start = w.at[vertical ? 1 : 0], end = start + w.size[vertical ? 1 : 0]
+    room = Math.min(room, Math.max(start - middle, middle - end))
+    if (room <= 0) return 0
   }
-  return false
+  return room
 }
 
 function scratchpadOpen(monitor) {

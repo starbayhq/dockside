@@ -4,7 +4,6 @@ import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 import "../core/Previews.js" as Previews
-import "../core/Workspaces.js" as Workspaces
 
 // A live picture of a workspace: its windows where they are on screen, the one
 // used last on top. A click on a window focuses it, one around them goes to the
@@ -20,7 +19,8 @@ Item {
 
   // Its own display. An empty workspace takes only the shape from this one.
   readonly property var workspace: Hyprland.workspaces.values.find(function(w) { return w.id === preview.ws }) || null
-  readonly property var monitor: workspace ? workspace.monitor : null
+  readonly property var monitor: workspace && workspace.monitor === dockWindow.monitor ? workspace.monitor : null
+  readonly property string elsewhere: workspace && workspace.monitor && !monitor ? workspace.monitor.name : ""
   readonly property var area: monitor && monitor.width > 0 && monitor.height > 0 ? Previews.monitorArea({
     x: monitor.x, y: monitor.y, width: monitor.width, height: monitor.height, scale: monitor.scale,
     transform: monitor.lastIpcObject ? monitor.lastIpcObject.transform || 0 : 0
@@ -36,7 +36,15 @@ Item {
   readonly property int boxHeight: Math.round(size.height)
   readonly property int badgeSize: Math.round(dockWindow.iconSize * 0.42)
 
-  readonly property var windows: section ? dock.windows.filter(function(w) { return w.ws === preview.ws }).map(dock.withPlace) : []
+  // The same ID can be an empty slot at home and a visitor on another
+  // display. Follow this section's app groups, including those in overflow.
+  readonly property var windows: {
+    const list = []
+    if (section && !elsewhere) {
+      for (const app of section.items) for (const w of app.windows) list.push(dock.withPlace(w))
+    }
+    return list
+  }
   readonly property var byAddress: {
     var map = {}
     windows.forEach(function(w) { map[w.address] = w })
@@ -90,7 +98,7 @@ Item {
     MouseArea {
       anchors.fill: parent
       cursorShape: Qt.PointingHandCursor
-      onClicked: { preview.dock.goTo(preview.ws); preview.dockWindow.closePreview() }
+      onClicked: { preview.dockWindow.goTo(preview.ws); preview.dockWindow.closePreview() }
     }
 
     Repeater {
@@ -189,7 +197,10 @@ Item {
     Label {
       anchors.centerIn: parent
       visible: !preview.pictures
-      text: preview.dock.t("preview.empty")
+      text: preview.elsewhere ? preview.dock.t("preview.onDisplay", preview.elsewhere) : preview.dock.t("preview.empty")
+      width: Math.max(0, parent.width - 2 * preview.pad)
+      horizontalAlignment: Text.AlignHCenter
+      elide: Text.ElideRight
       opacity: 0.55
     }
   }
@@ -204,6 +215,6 @@ Item {
     color: Look.opaque
     border.width: 1
     border.color: Look.edge
-    Label { id: number; anchors.centerIn: parent; text: Workspaces.spaceSlot(preview.ws); font.weight: Font.DemiBold; size: Style.font.bodySmall }
+    Label { id: number; anchors.centerIn: parent; text: preview.dockWindow.workspaceLabel(preview.ws); font.weight: Font.DemiBold; size: Style.font.bodySmall }
   }
 }

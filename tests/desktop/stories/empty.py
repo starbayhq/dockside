@@ -46,3 +46,19 @@ run("dock.setOption('defaultSpaces', false)"); until(numbers, []); until(lambda:
 # Turned off again on the way in, or on the way out.
 for on in (True, False, True, False): run(f"dock.setOption('defaultSpaces', {str(on).lower()})"); sleep(.04)
 until(lambda: tidy(0)); assert lines() == 1
+
+# Removing the last button also dismisses its menu and releases the
+# edge reveal. Adding it back must not revive the old interaction.
+away()
+run("dock.settings.change({ pins: [], folders: [], autohide: 'always' })")
+until(lambda: not run("dock.dockShown"))
+point(480, 538); until(lambda: run("dock.dockShown"))
+open_menu(spot("AppsButton")); away()
+run('dock.setOption("menuButton", "hidden")')
+until(lambda: run("!dock.dockWindows[0].hasItems && !dock.dockWindows[0].overlayWanted"))
+assert not menu()
+run('dock.setOption("menuButton", "grid")')
+until(lambda: run("dock.dockWindows[0].hasItems"))
+assert not run("dock.dockShown")
+ipc("menu"); until(lambda: shows("OverflowMenu"))
+key("Escape"); until(menu, False)

@@ -92,16 +92,25 @@ PanelWindow {
     const w = dockWindow
     if (!screen || !w.overlayWanted) return null
     const full = { before: 0, after: 0, depth: depth }
-    if (w.menuOpen || w.iconDragging || w.welcomeOpen || w.folderOpen === w.previewOpen) return full
-    const p = w.folderOpen ? folder.item : preview.item
+    if (w.iconDragging || w.welcomeOpen || (w.folderOpen && (w.menuOpen || w.previewOpen))) return full
+    const p = w.menuOpen ? (menus.contextOpen ? contextMenu.item : overflow.item)
+      : w.folderOpen ? folder.item : preview.item
     if (!p || !p.visible || !p.width || !p.height) return null
     // An unscanned folder can replace the placeholder grid with a fan
     // before the compositor has applied the layer's initial margins.
     if (w.folderOpen && (!p.listing || p.view === "fan" || p.lookEntry)) return full
-    const start = w.along(p.at)
+    let start = w.along(p.at), end = start + w.lengthOf(p)
+    if (w.menuOpen) {
+      // Keep every dock icon within this layer's span. When a right
+      // click starts outside the cached layer, growing it to the new
+      // menu can leave Hyprland sending keys to the window behind it.
+      const edge = w.startInset + w.bodyStart
+      start = Math.min(start, edge)
+      end = Math.max(end, edge + w.lengthOf(w.bodyItem))
+    }
     return {
       before: start - gap,
-      after: w.lengthOf(screen) - start - w.lengthOf(p) - gap,
+      after: w.lengthOf(screen) - end - gap,
       depth: w.dockExtent + (vertical ? p.width : p.height) + 2 * gap
     }
   }
@@ -151,9 +160,9 @@ PanelWindow {
   mask: Region {
     item: contextMenu.item
     Region { item: preview.item && preview.item.visible ? preview.item : null }
-    Region { item: folder.item && folder.item.visible ? folder.item : null }
+    Region { item: folder.item && folder.item.visible && !quickLook.solo ? folder.item : null }
     Region { item: quickLook.item && quickLook.item.visible ? quickLook.item : null }
-    Region { item: overflow.item }
+    Region { item: overflow.visible ? overflow.item : null }
     Region { item: welcome.item }
   }
 
@@ -216,6 +225,7 @@ PanelWindow {
     sourceComponent: FolderPopup {
       id: popup
       dockWindow: overlay.dockWindow
+      preview: quickLook.item
       folderItem: overlay.dockWindow.openFolderItem
       maxWidth: overlay.roomWidth
       maxHeight: overlay.roomHeight
@@ -241,21 +251,31 @@ PanelWindow {
       const size = Math.min(side.width, side.height - 44)
       return side.edge === inward && size >= 216 ? Infinity : size
     }
-    return sides.reduce(function(best, side) { return score(side) > score(best) ? side : best })
+    const best = sides.reduce(function(best, side) { return score(side) > score(best) ? side : best })
+    // The caption and padding alone can fill the strip beside a large
+    // folder. Use the same space as the folder until Quick Look closes.
+    if (best.width < Look.px(160) || best.height < Look.px(144))
+      return { edge: "center", width: Math.min(roomWidth, Look.px(600)), height: Math.min(roomHeight, Look.px(480)) }
+    return best
   }
   Loader {
     id: quickLook
     readonly property Item popup: folder.item
+    readonly property bool solo: overlay.lookRoom?.edge === "center"
     active: !!popup && popup.visible && !!popup.lookEntry
     z: 7
     sourceComponent: QuickLook {
       files: overlay.dock.files
+      solo: quickLook.solo
+      onDismissed: if (quickLook.popup) quickLook.popup.lookEntry = null
       maxW: overlay.lookRoom ? Math.min(900, overlay.lookRoom.width) : 0
       maxH: overlay.lookRoom ? overlay.lookRoom.height : 0
       entry: quickLook.popup && quickLook.popup.visible ? quickLook.popup.lookEntry : null
       readonly property point at: {
         const f = quickLook.popup, side = overlay.lookRoom
         if (!f || !side) return Qt.point(0, 0)
+        if (solo) return Qt.point(Math.round(overlay.minX + (overlay.roomWidth - width) / 2),
+          Math.round(overlay.minY + (overlay.roomHeight - height) / 2))
         const left = side.edge === "left" ? f.x - width - overlay.gap
           : side.edge === "right" ? f.x + f.width + overlay.gap : f.x + f.anchorX - width / 2
         const top = side.edge === "top" ? f.y - height - overlay.gap
@@ -273,23 +293,24 @@ PanelWindow {
   Loader {
     id: overflow
     active: overlay.menus.overflowOpen
-    focus: true
+    visible: active && !overlay.menus.contextOpen
+    focus: visible
     z: 8
     sourceComponent: OverflowMenu {
       id: list
       dockWindow: overlay.dockWindow
       maxWidth: overlay.roomWidth
       maxHeight: overlay.roomHeight
-      readonly property point at: overlay.placement(list, dockWindow.overflowButton,
-        dockWindow.lengthOf(list) - dockWindow.lengthOf(dockWindow.overflowButton) / 2)
-      x: at.x
-      y: at.y
+      readonly property point at: overlay.placement(list, menus.listAnchor,
+        list.allItems ? undefined : dockWindow.lengthOf(list) - dockWindow.lengthOf(dockWindow.overflowButton) / 2)
+      x: at.x - overlay.cutX
+      y: at.y - overlay.cutY
     }
   }
 
   Loader {
     id: contextMenu
-    active: overlay.menus.open && !overlay.menus.overflowOpen
+    active: overlay.menus.contextOpen
     z: 8
     sourceComponent: ContextMenu {
       id: menu
@@ -297,8 +318,8 @@ PanelWindow {
       maxWidth: overlay.roomWidth
       maxHeight: overlay.roomHeight
       readonly property point at: overlay.placement(menu, overlay.menus.anchor)
-      x: at.x
-      y: at.y
+      x: at.x - overlay.cutX
+      y: at.y - overlay.cutY
     }
     // The folder it opened over gets the keys back.
     onActiveChanged: if (!active && folder.item && folder.item.visible) folder.forceActiveFocus()

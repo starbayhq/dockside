@@ -3,7 +3,7 @@
 OPTIONS = dict(size=(1020, 1020), settings=dict(position="right", hover="lift", folders=[dict(path="~/Downloads")]))
 put("Downloads/one")
 for ws in (1, 2, 3):
-    for key in ("foot", "btop", "htop"): window(key, ws)
+    for app_id in ("foot", "btop", "htop"): window(app_id, ws)
 goto(1); away(); start()
 for scale in (2, 1.5, 1.25):
     set_display(scale)
@@ -26,6 +26,19 @@ for scale in (2, 1.5, 1.25):
             return !w.fit.overflow && trimmed > 0 && Number.isInteger(trimmed * w.pixelScale)
         })()""")
     away(); sleep(.4)
+    # A side dock crops the top and bottom of the keyboard menu layer.
+    # Going into a submenu and back mustn't move the original card.
+    ipc("menu")
+    card = rect("OverflowMenu")
+    key("Right"); text("Close")
+    for kind in ("ContextMenu", "OverflowMenu"):
+        x, y, w, h = rect(kind)
+        ox, oy, ow, oh = layers()["dockside-overlay"]
+        assert oh < pointer.h and (oy * scale).is_integer()
+        assert ox <= x and x + w <= ox + ow and oy <= y and y + h <= oy + oh
+        if kind == "OverflowMenu": assert (x, y, w, h) == card
+        key("Escape")
+    until(menu, False)
 
 # A small change to the longest name fits in the same cell. Resizing
 # under the pointer on the right can cancel the existing app hover.

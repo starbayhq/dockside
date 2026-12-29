@@ -82,12 +82,18 @@ Item {
   }
   readonly property alias outputs: outputs
   Outputs { id: outputs; locked: root.sessionLocked }
-  // A display that wakes need not say so, and one that locks or sleeps has to
-  // close its popups.
+  // Hyprland can switch an unfocused display's workspace silently.
+  // A dock suppressed by fullscreen needs to return on the other
+  // workspace, even when the keyboard stays on the first display.
+  readonly property bool watchFullscreen: dockWindows.length > 1 && places.some(p =>
+    p.fullscreen && p.ws > 0 && p.monitor && p.monitor !== Hyprland.focusedMonitor
+      && Hyprland.workspaces.values.some(ws => ws && ws.id > 0 && ws.id !== p.ws && ws.monitor === p.monitor))
+  // A display that wakes need not say so, and one that locks or sleeps has to close its popups.
   Timer {
     interval: 1000
     repeat: true
-    running: root.sessionLocked || root.dockWindows.some(w => w && (w.outputOff || w.menuOpen || w.folderOpen))
+    running: root.sessionLocked || root.watchFullscreen
+      || root.dockWindows.some(w => w && (w.outputOff || w.menuOpen || w.folderOpen))
     onTriggered: Hyprland.refreshMonitors()
   }
 
@@ -101,14 +107,15 @@ Item {
     id: apps
     pins: root.pins
     windows: root.windows
+    minimized: root.minimizedWindows
     interrupted: root.sessionLocked || !!root.bar?.activePopout
   }
   function entry(key) { return apps.entry(key) }
   function nameFor(key) { return apps.name(key) }
-  function launch(key) { apps.launch(key) }
+  function launch(key) { releaseKeyboard(); apps.launch(key) }
   function trackLaunch(key) { apps.trackLaunch(key) }
   readonly property bool launching: apps.launches.length > 0
-  function isLaunching(key) { return apps.launches.some(function(l) { return l.key === key }) }
+  function isLaunching(key) { return apps.launchKeys.includes(key) }
 
   readonly property alias icons: icons
   Icons { id: icons; set: root.config.iconSet; ready: settings.loaded }
@@ -120,9 +127,16 @@ Item {
     watchPlaces: root.config.autohide === "smart"
     dockShown: root.dockShown
     awake: root.displayAwake && !root.sessionLocked
-    onActed: root.acted()
+    onActed: { root.releaseKeyboard(); root.acted() }
   }
   signal acted()
+  // The dock itself is inside its popup's grab. Picking another icon
+  // doesn't count as an outside click, so hand the keyboard back before
+  // focusing a window or starting the launcher.
+  function releaseKeyboard() {
+    for (const w of root.dockWindows)
+      if (w && (w.menuOpen || w.folderOpen || w.canCancelDrag)) w.dismissPopups()
+  }
   readonly property alias windows: tracker.windows
   readonly property alias focusedWindow: tracker.focusedWindow
   readonly property alias minimizedWindows: tracker.minimized
@@ -134,23 +148,25 @@ Item {
   function withPlace(w) { return tracker.withPlace(w) }
   function itemsUrgent(items) { return WindowRules.itemsUrgent(items, root.urgent) }
 
-  function goTo(ws) { return tracker.goTo(ws) }
+  function goTo(ws, monitor) { return tracker.goTo(ws, monitor) }
   // Its next window, or the first one if none has the focus.
-  function activate(item) { tracker.focusWindow(WindowRules.nextWindow(item.windows)) }
+  function activate(item) { tracker.activate(item.windows) }
+  function cycleWorkspace(section, step, keepPointer) { tracker.cycleWorkspace(section, step, keepPointer) }
   function focusWindow(w) { tracker.focusWindow(w) }
-  function moveWindows(list, ws) { tracker.moveTo(list, ws) }
+  function moveWindows(list, ws, monitor, fresh) { tracker.moveTo(list, ws, monitor, fresh) }
   function closeWindows(item, ws) { tracker.close(item, ws) }
   function minimizeWindow(w) { tracker.minimize(w) }
-  function restoreMinimized(w, ws) { tracker.restore(w, ws) }
+  function restoreMinimized(w, ws) { tracker.restore(w, ws, root.dockForWorkspace(ws)?.screen?.name) }
   function closeMinimized(w) { tracker.closeMinimized(w) }
 
   // The apps kept in the dock. One that was uninstalled doesn't show, and is
   // back when it is installed again.
   readonly property var pins: config.pins.filter(function(key) { return !apps.missing(key) }).slice(0, Config.PINS_MAX)
   function pinned(key) { return config.pins.includes(key) }
-  function pinBefore(key, before) {
+  function pinBefore(key, before, after) {
     if (!root.pinned(key) && root.pins.length >= Config.PINS_MAX) { root.notify(root.t("pins.full", Config.PINS_MAX)); return }
-    settings.change({ pins: Config.pinBefore(config.pins, key, before) })
+    const next = Config.pinBefore(config.pins, key, before, after)
+    if (next !== config.pins) settings.change({ pins: next })
   }
   function togglePin(key) {
     if (root.pinned(key)) settings.change({ pins: Config.movePin(config.pins, key, -1) })
@@ -166,7 +182,7 @@ Item {
     function its(w) { return w.key === key }
     var windows = root.windows.filter(its), minimized = root.minimizedWindows.filter(its)
     if (windows.length) root.activate({ windows: windows })
-    else if (minimized.length) tracker.restore(minimized[minimized.length - 1], ws)
+    else if (minimized.length) root.restoreMinimized(minimized[minimized.length - 1], ws)
     else root.launch(key)
   }
 
@@ -209,6 +225,7 @@ Item {
 
   // ---- folders --------------------------------------------------------------
 
+  readonly property var folderLabels: Folders.folderLabels(config.folders)
   // Everything about files is loaded with the first folder.
   readonly property alias files: files.item
   Lazy {
@@ -235,10 +252,14 @@ Item {
 
   Launcher { id: launcher; dock: root; omarchyPath: root.omarchyPath }
   readonly property alias gridOpen: launcher.gridOpen
+  readonly property string appsButtonName: root.t(root.config.menuButton === "menu" ? "settings.option.menu" : "overflow.apps")
   function openApps() {
     if (root.config.menuButton === "grid") launcher.toggle()
-    else launcher.openMenu()
+    else if (root.config.menuButton === "menu") launcher.openMenu()
   }
+  // A late fallback to the app grid would steal the keyboard from the
+  // menu, folder or settings page the user has since opened.
+  function dismissLauncher() { launcher.dismiss() }
 
   // Omarchy's own dock and the welcome card.
   readonly property alias omarchy: omarchy.item
@@ -254,6 +275,8 @@ Item {
   property bool settingsOpen: false
   property string settingsPage: "appearance"
   onSettingsOpenChanged: if (settingsOpen) {
+    root.dismissLauncher()
+    root.dockWindows.forEach(w => { if (w) w.dismissPopups() })
     icons.listSets()
     if (root.omarchy && !root.config.onboardingSeen) root.omarchy.dismiss()
   }
@@ -275,10 +298,18 @@ Item {
   IpcHandler {
     target: "dockside"
     function apps(): void { launcher.toggle() }
+    function menu(): void {
+      const monitor = Hyprland.focusedMonitor
+      if (root.sessionLocked || !monitor) return
+      root.dockWindows.find(w => w && w.monitor === monitor)?.toggleMenu()
+    }
     function minimize(): void { tracker.minimizeFocused() }
     function settings(): void { if (!root.sessionLocked) root.settingsOpen = !root.settingsOpen }
     function settingsPage(page: string): void {
-      if (!root.sessionLocked) { root.settingsPage = page; root.settingsOpen = true }
+      if (root.sessionLocked) return
+      if (root.settingsOpen) root.dismissLauncher()
+      root.settingsPage = page
+      root.settingsOpen = true
     }
     // hooks/agent-hook: agent <session> <working|waiting|done|end> <pid,pid,...>
     function agent(session: string, state: string, pids: string): void {
@@ -289,6 +320,12 @@ Item {
   // ---- the docks --------------------------------------------------------------
 
   readonly property alias dockWindows: docks.instances
+  // A live workspace can be visiting another display. Once its last
+  // window is minimized and it closes, its number belongs at home again.
+  function dockForWorkspace(id) {
+    const monitor = Hyprland.workspaces.values.find(ws => ws && ws.id === id)?.monitor
+    return dockWindows.find(w => w && (monitor ? w.monitor === monitor : w.localWorkspace(id))) || null
+  }
   // At least one of them is out.
   readonly property bool dockShown: dockWindows.some(function(w) { return w && w.shown })
   Variants {

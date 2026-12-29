@@ -113,6 +113,7 @@ Item {
   // On startup the bar and the dock still take their edges, and Hyprland resizes
   // the parked windows with every step.
   Loader {
+    id: capture
     active: !!tray.subject && settled.done
     opacity: 0
     sourceComponent: ScreencopyView {
@@ -128,10 +129,15 @@ Item {
       height: Math.max(1, Math.round(frame.height))
       property bool copying: false
       function copy() {
-        if (!view || !hasContent || copying || !tile) return
+        // The card can be restored or previews switched off between
+        // hasContentChanged and this call. A detached view can still
+        // exist for a turn, but has already lost its QML context.
+        if (!view || capture.item !== view || !hasContent || copying || !tray.waiting || !tray.mayTake(tile)) return
         copying = true
         var of = tile
-        if (!grabToImage(function(result) { if (tray) tray.taken(of, result) }, Qt.size(width, height))) tray.taken(of, null)
+        if (!grabToImage(function(result) {
+          if (tray && view && capture.item === view) tray.taken(of, result)
+        }, Qt.size(width, height))) tray.taken(of, null)
       }
       onHasContentChanged: Qt.callLater(view.copy)
       Component.onCompleted: Qt.callLater(view.copy)

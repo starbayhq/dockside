@@ -25,6 +25,7 @@ A few rules keep it light.
 - Helpers run on demand. A burst of T3 Code updates can share a Python reader for a few seconds. It closes SQLite between reads, shuts down after 1.5 seconds of inactivity and has a five-second lifetime limit. Hiding the dock or locking the session stops it immediately.
 - After a complete scan finds only simple, idle terminals, `scripts/agents-idle.pl` checks the current windows on the same schedule, including after a reveal. It reads the process names and child lists again, allowing up to 16 direct idle shells per terminal across all its tasks. Nested jobs, unfamiliar processes, window boundaries and unreadable trees send the request to the full scanner. Oversized lists and rotating scans go straight to Python. The check uses the Perl interpreter installed with Git on Arch. Without it, the normal Python scanner handles every check.
 - A folder stack keeps its directory watch and sample through unrelated settings changes and turns of the dock. A stack that no longer fits releases the reader until opened. A delayed check for a growing file follows only the directory that changed.
+- Quick Look watches just the previewed file for writes in place. The watch never reads the contents. After writes settle, the folder scan supplies a new version and the preview helper checks it before returning an image or up to 32 KiB of text.
 - It uses only what Omarchy installs.
 
 ## Run your changes
@@ -147,7 +148,7 @@ The final samples cover a short context menu, a large folder and cleanup. The te
 
 The overlay requests blur only while a popup or drag is visible. Hyprland's layer rule supplies the alpha threshold so blur follows the artwork. Forcing blur on the whole layer keeps it active through the empty two-second reuse period and can stall drawing the next popup.
 
-Workspace previews, grids and lists lay out against the full available strip. The overlay can omit empty space around a single card while keeping room for the whole slide. It grows when another popup needs more space and keeps that allocation until release. Check `preview.overlay` and `folder.overlay` for the actual size in logical pixels. Fans, Quick Look, drags and menus can require the full span.
+Workspace previews, menus, grids and lists lay out against the full available strip. The overlay can omit empty space around a single card while keeping room for the whole slide. It grows when another popup needs more space and keeps that allocation until release. Check `preview.overlay`, `menu.overlay` and `folder.overlay` for the actual size in logical pixels. Fans, Quick Look, drags and overlapping popups can require the full span.
 
 ### CPU per frame
 

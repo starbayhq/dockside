@@ -140,6 +140,10 @@ def _encode_item(item):
     ]
     if "key" in item:
         parts.extend((',"key":"', item["key"], '"'))
+    if "node" in item:
+        parts.extend((',"node":"', item["node"], '"'))
+    if "link" in item:
+        parts.extend((',"link":"', item["link"], '"'))
     if "thumb" in item:
         parts.extend((',"thumb":', _ENC_STR(item["thumb"])))
     parts.append("}")
@@ -352,6 +356,8 @@ def listing(folder, sort, limit, _encoded=None):
     for entry, link, st in top:
         try:
             st = st or entry.stat()
+            if link:
+                symlink = entry.stat(follow_symlinks=False)
         except OSError:
             result["partial"] = True
             result["count"] -= 1
@@ -375,6 +381,14 @@ def listing(folder, sort, limit, _encoded=None):
                 thumb = thumb_fn(path, st, key)
                 if thumb:
                     item["thumb"] = thumb
+        else:
+            # A directory or symlink needs an identity for selection, never
+            # a preview key. The selected row already has its target's stat.
+            item["node"] = "%d-%d" % (st.st_dev, st.st_ino)
+            if link:
+                # Dragging a symlink copies the link itself. Navigation
+                # still follows the directory identified by node.
+                item["link"] = "%d-%d" % (symlink.st_dev, symlink.st_ino)
         raw = _encode_item(item)
         remaining -= len(raw) + 1
         if remaining < 0:

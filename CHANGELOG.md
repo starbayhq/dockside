@@ -4,6 +4,37 @@ What changed in Dockside, newest first.
 
 ## Unreleased
 
+- Press Escape to cancel dragging a dock icon, moving a workspace or changing the dock’s edge. Keep shortcuts in place when a window interrupts a drag, and cancel a drop if a disappearing app or resizing bar shifts its destination.
+- Keep the insertion line in sync when dragging from Omarchy’s app grid. Reordering a full row keeps the moved app visible, and dropping next to itself leaves running apps in their saved places.
+- Catch quick folder drops on slow drives. Skip a copy if another folder takes the target’s place or a file dragged between dock folders changes during the copy.
+- Release the keyboard when you leave a menu or folder by clicking another dock icon or opening the launcher.
+- Keep a preview open when you return to its workspace. Cancel a workspace drag if its windows change under the pointer.
+- Tell same-named folders apart by their paths in the dock’s tooltips and menus.
+- Keep folded stacks in place as more windows join them and let a slow click finish before they unfold. On short edges, leave room to pick an app when you open a stack.
+- Open **»** on the current app when it’s in the list. A check mark follows focus without moving the selection. Scrolling with the wheel or touchpad clears the selection so Enter can’t run a command off screen.
+- Keep a smart dock visible when a window only reaches a distant corner. A floating window spanning displays can hide either dock where it overlaps.
+- Preview the size of the dock on its new edge as you drag the apps button. Keep the row clear of Omarchy’s bar when switching hiding modes.
+- Follow the new screen edges when you rotate, scale or move a display. Keep apps reachable when you unplug one. Restore the dock when a display leaves a fullscreen workspace without taking focus.
+- Keep the dock open while you hold a file at the edge. A right click during a drag no longer leaves an icon, workspace or dock stuck to the pointer.
+- Scroll the welcome message and its buttons together on short displays.
+- Fit Quick Look on small screens and refresh the preview when you save a file. Scroll through wrapped text with the wheel or Ctrl+Page Up and Ctrl+Page Down.
+- Keep the selected file when crossing other rows to reach Quick Look. Keep the current folder visible in deep paths, restore your scroll position on the way back and ignore accidental Enter presses while loading.
+- Open the whole dock from the keyboard with `omarchy-shell dockside menu`. In that list or **»**, use Right, Menu or Shift+F10 for an item’s menu and Left or Escape to go back without losing your place.
+- Close Omarchy’s app grid immediately on a second shortcut. A delayed launcher reply can no longer cover a menu, folder or settings page you just opened.
+- Keep Settings in focus when a previous popup disappears. Fit the sidebar on shorter screens, scroll with Page Up and Page Down, and distinguish settings choices and same-named folders for screen readers.
+- Browse folders with the arrow keys, preview a file with Space and open it with Enter. Keep your place when a download arrives, the grid resizes or you return from a subfolder.
+- Update pin and smart hiding check marks while a menu is open. Dismiss the menu if another folder takes its place or the dock loses its last item.
+- Trim unused drawing space around menus while leaving room to switch between dock icons.
+- Drop queued updates when a display disconnects or a minimized window’s preview closes.
+- Drag an app to **+** after the last workspace to give its windows a new workspace on that display.
+- Keep up with rapid clicks on an app with several windows. Drag only the windows picked up, even if another one opens before the drop.
+- Scroll over a workspace number to cycle through its windows. Dismiss its live preview as soon as that workspace comes to the front.
+- Keep the focus mark current in window menus. Dismiss a menu when its windows or the destination for **Restore here** change.
+- Open empty workspace slots on the display where you chose them. Honor quick switches back to the previous workspace.
+- Follow windows when a workspace moves between displays. Brackets distinguish a visiting workspace from a local one with the same number.
+- Restore a minimized window to its original display even if its workspace has closed.
+- Show launch progress on the right icon when Terminal or Browser groups several apps. Clear the dot when the requested app opens.
+- Navigate long menus with Home, End, Page Up and Page Down. Give assistive tools named actions for workspace numbers, app icons, folders and minimized windows.
 - Keep apps from Omarchy’s app grid, middle-click to launch another window, and drag the apps button to move the dock.
 - Show a dot while an app starts or opens another window. Refresh icons that were still loading when the theme changed.
 - Group terminal and browser windows under their generic launchers when pinned. Switching tiled windows preserves their keyboard order.

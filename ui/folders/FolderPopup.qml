@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import qs.Commons
+import qs.Ui as Ui
 import ".."
 import "../../core/Folders.js" as Folders
 import "../../core/Icons.js" as Icons
@@ -55,17 +56,28 @@ Item {
     return preferred
   }
 
-  // The subfolders stepped into, as { name, path }; the folder itself has none.
+  // Keep a place in each parent without retaining its listing.
   property var trail: []
+  property var returnTo: null
   readonly property bool nested: trail.length > 0
   readonly property string here: nested ? trail[trail.length - 1].path : folderItem ? folderItem.path : ""
-  function enter(entry) { pop.trail = pop.trail.concat([{ name: entry.name, path: entry.path }]) }
+  function enter(entry) {
+    const pane = view === "grid" ? gridView : listView
+    pop.trail = pop.trail.concat([{ name: entry.name, path: entry.path, node: entry.node,
+      keyboard: byKey, view, offset: view === "fan" ? 0 : pane.contentY - pane.originY }])
+  }
   // depth 0 is the folder itself.
-  function goTo(depth) { pop.trail = pop.trail.slice(0, depth) }
+  function goTo(depth) {
+    pop.returnTo = pop.trail[depth]
+    pop.trail = pop.trail.slice(0, depth)
+  }
   function back() { if (pop.nested) pop.goTo(pop.trail.length - 1) }
 
   onHereChanged: {
-    hoveredEntry = null
+    hoverPick.clear()
+    // Enter mustn't open Files while the keyboard selection is pending.
+    byKey = !!returnTo?.keyboard
+    selectedEntry = null
     lookEntry = null
   }
   // Only the current level needs a full listing and a watch. Restore the
@@ -90,6 +102,10 @@ Item {
   // The overlay supplies the space left between the dock and the bar.
   property real maxWidth: 1000
   property real maxHeight: 600
+  // Keep the keyboard, selection and scroll position while Quick Look
+  // borrows the space. Disable the controls behind it.
+  property Item preview: null
+  readonly property bool previewOnly: !!preview && preview.solo
   readonly property real screenH: dockWindow.screen ? dockWindow.screen.height : 1080
 
   // Where the folder icon's center falls, from the left edge: the overlay lines
@@ -101,58 +117,169 @@ Item {
   height: view === "fan" ? fanHeight : card.height
 
 
-  // The file under the pointer, for Quick Look; and the file shown there.
-  property var hoveredEntry: null
+  // The last file pointed at stays selected on the way to the Quick
+  // Look button. A keyboard selection only yields to actual movement.
+  property var selectedEntry: null
+  property bool byKey: false
   property var lookEntry: null
+  readonly property int selectableCount: view === "fan" ? Math.min(rows.length, fanShown) : rows.length
+  // A partial scan or tight screen can temporarily turn a fan into a grid.
+  // When the fan comes back the actual files may not have changed at all.
+  onSelectableCountChanged: {
+    if (selectedEntry && rows.indexOf(selectedEntry) >= selectableCount) selectedEntry = null
+    // An unrelated rescan can replace the row objects while the same
+    // preview stays open. Its path still identifies it in the new rows.
+    if (lookEntry && previewIndex() >= selectableCount) lookEntry = null
+  }
+  function previewIndex() { return rows.findIndex(e => e.path === pop.lookEntry.path) }
+  Ui.PointerMoveGate { id: gate; referenceItem: pop }
+
+  // Crossing rows on the way to Quick Look (or into the preview to
+  // scroll it) shouldn't replace the file the pointer rested on.
+  Timer {
+    id: hoverPick
+    interval: 75
+    property Item candidate: null
+    function clear() { stop(); candidate = null }
+    function consider(mouse) {
+      if (!mouse.entry || !mouse.visible || pop.held) return
+      if (!pop.byKey && !pop.lookEntry && !pop.selectedEntry) return pop.select(mouse.entry, false)
+      if (!pop.byKey && mouse.entry === pop.selectedEntry) return clear()
+      candidate = mouse
+      restart()
+    }
+    function apply() {
+      const mouse = candidate
+      clear()
+      if (mouse?.visible && mouse.containsMouse && mouse.entry && !pop.held) pop.select(mouse.entry, false)
+    }
+    onTriggered: apply()
+  }
+
+  function select(entry, keyboard) {
+    hoverPick.clear()
+    byKey = keyboard
+    selectedEntry = entry
+    if (lookEntry) lookEntry = entry
+    if (keyboard) {
+      gate.reset()
+      Qt.callLater(pop.reveal)
+    }
+  }
+  function reveal() {
+    if (!byKey || !selectedEntry || view === "fan") return
+    const index = rows.indexOf(selectedEntry)
+    const fileView = card.grid ? gridView : listView
+    fileView.forceLayout()
+    if (index >= 0 && index < fileView.count) fileView.positionViewAtIndex(index, ListView.Contain)
+  }
+  function restoreScroll(path, offset) {
+    if (!visible || here !== path || loading || view === "fan" || (byKey && selectedEntry)) return
+    const pane = view === "grid" ? gridView : listView
+    pane.forceLayout()
+    Util.clampContentY(pane, pane.originY + offset)
+  }
+  function toggleLook() { lookEntry = lookEntry ? null : selectedEntry }
+  // A wheel or touch scroll may leave the selected file off screen.
+  // Arrow-key navigation uses positionViewAtIndex and does not flick.
+  function scrolling() {
+    if (byKey) {
+      byKey = false
+      selectedEntry = null
+    }
+  }
+
   // Both views use a count so a new scan of a full page can reuse the
   // visible delegates. Thumbnail-only changes leave the rows alone.
   property var rows: []
   property var liveEntries: []
   onEntriesChanged: {
     liveEntries = entries
-    if (Folders.sameFolderRows(rows, entries)) return
-    hoveredEntry = null
+    // A settled empty listing looks just like the loading placeholder.
+    // Consume the return even then, before an unrelated file appears.
+    const restore = loading ? null : returnTo
+    if (restore) returnTo = null
+    if (!restore && Folders.sameFolderRows(rows, entries)) return
+    const old = selectedEntry
+    const fileView = view === "grid" ? gridView : listView
+    const offset = restore ? (restore.view === view ? restore.offset : 0)
+      : rows.length && entries.length && fileView ? fileView.contentY - fileView.originY : 0
+    selectedEntry = null
     rows = entries
-    if (gridView && gridView.count) gridView.positionViewAtBeginning()
-    if (listView && listView.count) listView.positionViewAtBeginning()
+    if (restore?.keyboard) {
+      const folder = rows.find((e, i) => i < selectableCount && e.dir
+        && e.path === restore.path && e.node === restore.node)
+      select(folder || null, true)
+    } else if (old && !selectedEntry) {
+      // Never let a replacement file inherit the old one's Enter key.
+      const index = rows.findIndex(e => Folders.sameFolderEntry(e, old))
+      if (index >= 0 && index < selectableCount) selectedEntry = rows[index]
+    }
+    if (byKey && selectedEntry) Qt.callLater(pop.reveal)
+    // The grid's origin can change as the new column count settles.
+    else if (offset > 0) Qt.callLater(pop.restoreScroll, here, offset)
     if (lookEntry) {
-      const updated = entries.find(function(e) { return e.path === pop.lookEntry.path })
+      const updated = entries.find((e, i) => i < selectableCount && e.path === pop.lookEntry.path)
       // Symlinks and directories have no preview key, but their metadata can change.
       if (!Folders.sameFolderEntry(updated, lookEntry)) lookEntry = updated || null
     }
   }
-  function hover(entry, on) {
-    if (on) {
-      pop.hoveredEntry = entry
-      // Quick Look follows a moving pointer. A rescan alone keeps the
-      // preview on the same path, even when its row moves.
-      if (pop.lookEntry) pop.lookEntry = entry
+  // Up follows a fan away from a bottom dock. A top dock fans down.
+  function navigate(key) {
+    if (!selectableCount || loading) return false
+    const grid = view === "grid"
+    const page = grid ? card.shownRows : view === "list" ? card.shownLines : fanShown
+    let across = 0, down = 0, index = rows.indexOf(selectedEntry)
+    if (key === Qt.Key_Home) index = 0
+    else if (key === Qt.Key_End) index = selectableCount - 1
+    else {
+      if (key === Qt.Key_Up) down = -1
+      else if (key === Qt.Key_Down) down = 1
+      else if (key === Qt.Key_PageUp) down = -Math.max(1, page - 1)
+      else if (key === Qt.Key_PageDown) down = Math.max(1, page - 1)
+      else if (grid && key === Qt.Key_Left) across = -1
+      else if (grid && key === Qt.Key_Right) across = 1
+      else return false
+      if (view === "fan" && !fan.down) down = -down
+      // A save invalidates Enter, but the visible preview is still
+      // the starting point for the next arrow or page key.
+      if (index < 0 && byKey && lookEntry) index = previewIndex()
+      index = Folders.fileStep(index, selectableCount, grid ? card.cols : 1, across, down)
     }
-    else if (pop.hoveredEntry === entry) pop.hoveredEntry = null
+    select(rows[index], true)
+    return true
   }
 
-  // Space shows or hides Quick Look of the file under the pointer; Escape
-  // closes that, then the popup; Enter opens the folder in the file manager;
-  // Backspace or Alt+Left steps back.
+  // Without a keyboard selection Enter still opens the folder itself.
   Item {
     id: keys
     focus: true
     Keys.onPressed: function(event) {
+      if (pop.held || !pop.visible) return
+      // Keep plain Page Up and Page Down for browsing the folder.
+      if (pop.preview && event.modifiers === Qt.ControlModifier && pop.preview.scrollText(event.key)) {
+        event.accepted = true
+        return
+      }
       if (event.key === Qt.Key_Space) {
-        pop.lookEntry = pop.lookEntry ? null : pop.hoveredEntry
-        event.accepted = true
+        if (!event.isAutoRepeat) {
+          if (!pop.lookEntry) hoverPick.apply()
+          pop.toggleLook()
+        }
       } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-        pop.openFolder()
-        event.accepted = true
+        if (!event.isAutoRepeat) {
+          if (event.modifiers & Qt.ControlModifier) pop.openFolder()
+          else if (!pop.loading && !pop.byKey) pop.openFolder()
+          else if (!pop.loading && pop.selectedEntry) pop.open(pop.selectedEntry)
+        }
       } else if (event.key === Qt.Key_Escape) {
         if (pop.lookEntry) pop.lookEntry = null
         else pop.dockWindow.closeFolder()
-        event.accepted = true
       } else if (pop.nested && (event.key === Qt.Key_Backspace
           || (event.key === Qt.Key_Left && event.modifiers & Qt.AltModifier))) {
         pop.back()
-        event.accepted = true
-      }
+      } else if (event.modifiers & (Qt.AltModifier | Qt.ControlModifier | Qt.MetaModifier) || !pop.navigate(event.key)) return
+      event.accepted = true
     }
   }
 
@@ -170,8 +297,10 @@ Item {
   property real grow: 0
   function startOpen() {
     held = null
+    returnTo = null
     trail = []
-    hoveredEntry = null
+    byKey = false
+    selectedEntry = null
     lookEntry = null
     if (!folderItem) return
     grow = 0
@@ -187,13 +316,26 @@ Item {
   component FileMouse: MouseArea {
     id: mouse
     property var entry: null
+    readonly property bool selected: !!entry && pop.selectedEntry === entry
+    Accessible.role: Accessible.ListItem
+    Accessible.name: entry ? Folders.fileLabel(entry.name) : ""
+    Accessible.selectable: !!entry
+    Accessible.selected: selected
+    Accessible.focused: pop.byKey && selected && keys.activeFocus
+    Accessible.onPressAction: if (visible && enabled && !pop.held) picked()
     signal picked()
     // A download can replace a file without changing its path.
     property var pressedEntry
-    onPressed: pressedEntry = entry
+    onPressed: {
+      pressedEntry = entry
+      if (entry) pop.select(entry, false)
+    }
     onEntryChanged: {
+      if (hoverPick.candidate === mouse) hoverPick.clear()
       if (!Folders.sameFolderEntry(entry, pressedEntry)) pressedEntry = undefined
-      if (containsMouse) pop.hoveredEntry = entry
+      // An entry under a stationary pointer may change on rescan. Keep
+      // an open preview on its path until the pointer actually moves.
+      if (containsMouse && !pop.byKey) pop.selectedEntry = entry
     }
     onClicked: if (pressedEntry !== undefined && Folders.sameFolderEntry(entry, pressedEntry)) picked()
     // The FileThumb the drag shows.
@@ -203,9 +345,18 @@ Item {
     readonly property bool taken: !!entry && (pressed || carried)
     hoverEnabled: true
     cursorShape: Qt.PointingHandCursor
-    onContainsMouseChanged: if (entry) pop.hover(entry, containsMouse)
+    onContainsMouseChanged: {
+      if (containsMouse && !pop.byKey) hoverPick.consider(mouse)
+      else if (hoverPick.candidate === mouse) hoverPick.clear()
+    }
+    onPositionChanged: function(event) {
+      if (entry && gate.moved(mouse, event)) hoverPick.consider(mouse)
+    }
     Drag.dragType: Drag.Automatic
     Drag.supportedActions: Qt.CopyAction
+    // A drop back into Dockside can check the version we picked up.
+    // Other apps still receive the ordinary file URL.
+    readonly property string docksideVersion: carried && entry ? entry.key || entry.link || entry.node || "" : ""
     Drag.mimeData: taken ? { "text/uri-list": Folders.fileUrl(entry.path) + "\r\n" } : ({})
     Drag.imageSource: taken && thumb ? thumb.source : ""
     Drag.imageSourceSize: dragSize
@@ -231,7 +382,7 @@ Item {
     id: fan
     readonly property bool down: pop.dockWindow.position === "top"
     readonly property bool mirror: pop.dockWindow.position === "left"
-    visible: pop.view === "fan"
+    visible: pop.view === "fan" && !pop.previewOnly
     enabled: !pop.loading
     width: pop.fanWidth
     height: pop.fanHeight
@@ -267,9 +418,9 @@ Item {
             height: Look.px(26)
             radius: Math.min(Style.cornerRadius, height / 2)
             color: Look.opaque
-            Rectangle { anchors.fill: parent; radius: parent.radius; visible: bladeMouse.containsMouse; color: Look.selectedBackground }
+            Rectangle { anchors.fill: parent; radius: parent.radius; visible: blade.highlight; color: Look.selectedBackground }
             border.width: 1
-            border.color: Look.edge
+            border.color: bladeMouse.selected && pop.byKey ? Look.accent : Look.edge
             Label {
               id: bladeName
               anchors.centerIn: parent
@@ -277,7 +428,7 @@ Item {
               elide: Text.ElideMiddle
               text: pop.loading ? pop.dock.t("folder.loading")
                 : blade.more ? pop.dock.t("folder.openIn", pop.folder ? pop.folder.name : "") : blade.entry ? Folders.fileLabel(blade.entry.name) : ""
-              color: blade.more ? Look.accent : bladeMouse.containsMouse ? Look.selectedForeground : Look.foreground
+              color: blade.more ? Look.accent : blade.highlight ? Look.selectedForeground : Look.foreground
             }
           }
           Item {
@@ -290,7 +441,7 @@ Item {
               entry: blade.entry ? pop.liveEntries[blade.index] || blade.entry : null
               files: pop.files
               cache: false
-              scale: bladeMouse.containsMouse ? 1.08 : 1
+              scale: blade.highlight ? 1.08 : 1
               Behavior on scale { enabled: pop.dock.animates; ScaleAnimator { duration: pop.dock.duration(100) } }
             }
             Label {
@@ -302,8 +453,11 @@ Item {
             }
           }
         }
+        readonly property bool highlight: more ? bladeMouse.containsMouse : bladeMouse.selected
         FileMouse {
           id: bladeMouse
+          Accessible.role: blade.more ? Accessible.Button : Accessible.ListItem
+          Accessible.name: bladeName.text
           x: bladeRow.x
           width: bladeRow.width
           height: parent.height
@@ -322,7 +476,7 @@ Item {
   // scrolls.
   Card {
     id: card
-    visible: pop.view !== "fan"
+    visible: pop.view !== "fan" && !pop.previewOnly
     enabled: !pop.loading
     readonly property bool grid: pop.view === "grid"
     readonly property int pad: Look.px(8) + borderLeft
@@ -339,6 +493,9 @@ Item {
     readonly property int shownRows: Math.max(1, Math.min(rows, Math.floor(roomH / cellH)))
     readonly property int shownLines: Math.max(1, Math.min(n, Math.floor(roomH / rowH)))
     readonly property real viewH: Math.min(roomH, n === 0 ? Look.px(80) : grid ? shownRows * cellH : shownLines * rowH)
+    // A bar or display resize can put the same file in a different row.
+    onColsChanged: if (grid && pop.byKey) Qt.callLater(pop.reveal)
+    onViewHChanged: if (pop.byKey) Qt.callLater(pop.reveal)
     width: Math.min(pop.maxWidth, (grid ? cols * cell : Look.px(380)) + pad * 2)
     height: header.height + viewH + footer.height + (borderTop + Look.px(8)) * 2
     opacity: pop.grow
@@ -358,58 +515,84 @@ Item {
       width: card.width - card.borderLeft - card.borderRight
       height: Look.px(44)
       Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: Style.spacing.hairline; color: Look.line }
+      FontMetrics { id: titles; font.family: Look.fontFamily; font.pixelSize: Math.round(Style.font.title) }
       Row {
         id: path
         x: Look.px(16)
-        width: Math.min(implicitWidth, parent.width - Look.px(32))
-        anchors.verticalCenter: parent.verticalCenter
+        width: Math.max(0, parent.width - 2 * x)
+        height: parent.height
         clip: true
         spacing: Look.px(8)
+        readonly property real separator: Look.px(12)
+        readonly property real room: width - (pop.nested ? backButton.width + spacing : 0)
+          - (count.text ? count.width + spacing : 0)
+        readonly property string rootName: pop.folder ? pop.folder.name || pop.folder.path : ""
         Label {
+          id: backButton
           visible: pop.nested
-          anchors.verticalCenter: parent.verticalCenter
+          width: Look.px(20)
+          height: path.height
+          verticalAlignment: Text.AlignVCenter
+          horizontalAlignment: Text.AlignHCenter
           text: Icons.glyph("back")
           color: backMouse.containsMouse ? Look.accent : Look.foreground
           opacity: backMouse.containsMouse ? 1 : 0.7
+          Accessible.role: Accessible.Button
+          Accessible.name: pop.dock.t("folder.back", Folders.fileLabel(pop.trail[pop.trail.length - 2]?.name || path.rootName))
+          Accessible.onPressAction: if (visible && enabled) pop.back()
           MouseArea {
             id: backMouse
             anchors.fill: parent
-            anchors.margins: -Look.px(6)
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             onClicked: pop.back()
           }
         }
         Repeater {
-          model: pop.folder ? [pop.folder.name].concat(pop.trail.map(function(t) { return t.name })) : []
+          model: pop.folder ? Folders.breadcrumbs(path.rootName, pop.trail, path.room,
+            path.separator + 2 * path.spacing, Look.px(84), name => titles.advanceWidth(name)) : []
           delegate: Row {
             id: crumb
-            required property string modelData
+            required property var modelData
             required property int index
-            readonly property bool last: index === pop.trail.length
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: Look.px(8)
-            Label { visible: crumb.index > 0; anchors.verticalCenter: parent.verticalCenter; opacity: 0.4; text: "›" }
+            readonly property bool last: modelData.depth === pop.trail.length
+            height: path.height
+            spacing: path.spacing
             Label {
+              visible: crumb.index > 0
+              width: path.separator
+              horizontalAlignment: Text.AlignHCenter
               anchors.verticalCenter: parent.verticalCenter
-              width: Math.min(implicitWidth, Math.round(header.width / 4))
+              opacity: 0.5
+              text: crumb.modelData.skipped ? "…" : "›"
+              Accessible.ignored: true
+            }
+            Label {
+              width: crumb.modelData.width
+              height: path.height
+              verticalAlignment: Text.AlignVCenter
               elide: Text.ElideMiddle
-              text: Folders.fileLabel(crumb.modelData)
+              text: crumb.modelData.name
               size: Style.font.title
               color: crumbMouse.containsMouse ? Look.accent : Look.foreground
               opacity: crumb.last || crumbMouse.containsMouse ? 1 : 0.55
+              Accessible.role: crumb.last ? Accessible.StaticText : Accessible.Button
+              Accessible.name: text
+              Accessible.onPressAction: if (visible && enabled && !crumb.last) pop.goTo(crumb.modelData.depth)
               MouseArea {
                 id: crumbMouse
                 anchors.fill: parent
                 enabled: !crumb.last
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: pop.goTo(crumb.index)
+                onClicked: pop.goTo(crumb.modelData.depth)
               }
             }
           }
         }
         Label {
+          id: count
+          visible: text !== ""
           anchors.verticalCenter: parent.verticalCenter
           text: pop.total > 0 && !pop.partial ? String(pop.total) : ""
           size: Style.font.bodySmall
@@ -437,6 +620,7 @@ Item {
 
     GridView {
       id: gridView
+      onMovementStarted: pop.scrolling()
       visible: card.grid
       x: card.pad
       y: card.bodyY
@@ -447,16 +631,18 @@ Item {
       clip: true
       boundsBehavior: Flickable.StopAtBounds
       cacheBuffer: 0
-      model: card.visible && card.grid ? pop.rows.length : 0
+      model: pop.view === "grid" ? pop.rows.length : 0
       delegate: Rectangle {
         id: cell
         required property int index
         readonly property var entry: pop.rows[index] || null
-        readonly property bool selected: cellMouse.containsMouse
+        readonly property bool selected: cellMouse.selected
         width: card.cell
         height: card.cellH
         radius: Style.cornerRadius
         color: selected ? Look.selectedBackground : "transparent"
+        border.width: selected && pop.byKey ? Math.max(1, Look.px(2)) : 0
+        border.color: Look.accent
         FileThumb {
           id: cellIcon
           entry: pop.liveEntries[cell.index] || cell.entry
@@ -494,6 +680,7 @@ Item {
 
     ListView {
       id: listView
+      onMovementStarted: pop.scrolling()
       visible: !card.grid
       x: card.pad
       y: card.bodyY
@@ -502,16 +689,18 @@ Item {
       clip: true
       boundsBehavior: Flickable.StopAtBounds
       cacheBuffer: 0
-      model: card.visible && !card.grid ? pop.rows.length : 0
+      model: pop.view === "list" ? pop.rows.length : 0
       delegate: Rectangle {
         id: line
         required property int index
         readonly property var entry: pop.rows[index] || null
-        readonly property bool selected: lineMouse.containsMouse
+        readonly property bool selected: lineMouse.selected
         width: listView.width
         height: card.rowH
         radius: Style.cornerRadius
         color: selected ? Look.selectedBackground : "transparent"
+        border.width: selected && pop.byKey ? Math.max(1, Look.px(2)) : 0
+        border.color: Look.accent
         FileThumb {
           id: lineIcon
           entry: pop.liveEntries[line.index] || line.entry
@@ -561,15 +750,20 @@ Item {
       width: header.width
       height: Look.px(38)
       title: pop.partial && card.n ? pop.dock.t("folder.partial") : ""
+      readonly property real room: Math.max(0, width - Look.px(18))
       HintButton {
+        id: quick
+        maxWidth: footer.room / 2
         title: pop.dock.t("folder.quickLook")
         key: pop.dock.t("key.space")
         visible: card.n > 0
-        enabled: !!pop.hoveredEntry || !!pop.lookEntry
+        enabled: !!pop.selectedEntry || !!pop.lookEntry
+        onClicked: pop.toggleLook()
       }
       HintButton {
+        maxWidth: footer.room - (quick.visible ? quick.width : 0)
         title: pop.total > card.n ? pop.dock.t("folder.showAll", pop.total) : pop.dock.t("folder.openInFiles")
-        key: "↵"
+        key: pop.byKey ? "Ctrl+↵" : "↵"
         onClicked: pop.openFolder()
       }
     }

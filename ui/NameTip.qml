@@ -28,7 +28,7 @@ Rectangle {
       for (const win of w.dock.windows) keys.add(win.key)
       const list = []
       for (const key of keys) list.push(w.dock.nameFor(key))
-      for (const folder of w.dock.config.folders) list.push(folder.name)
+      for (const label of w.dock.folderLabels) list.push(label)
       return list.join("\n")
     }
   }
@@ -40,13 +40,13 @@ Rectangle {
     if (!subject) return 0
     const w = dockWindow
     const centered = Math.round(subjectCenter - w.lengthOf(tip) / 2)
-    return Math.max(0, Math.min(w.panelLength - w.lengthOf(tip), centered))
+    return Math.max(w.rowOffset, Math.min(w.rowOffset + w.availableLength - w.lengthOf(tip), centered))
   }
   readonly property real cross: dockWindow.leading ? dockWindow.visibleExtent + dockWindow.gap
     : dockWindow.panelDepth - dockWindow.visibleExtent - dockWindow.gap - (dockWindow.vertical ? width : height)
   x: dockWindow.vertical ? cross : start
   y: dockWindow.vertical ? start : cross
-  width: Math.max(0, Math.min(dockWindow.vertical ? dockWindow.tipRoom - dockWindow.gap : dockWindow.width,
+  width: Math.max(0, Math.min(dockWindow.vertical ? dockWindow.tipRoom - dockWindow.gap : dockWindow.availableLength,
     Math.ceil(label.implicitWidth) + Look.px(20)))
   height: Look.px(26)
   // The caption stays still throughout a zoom or lift. Draw it directly

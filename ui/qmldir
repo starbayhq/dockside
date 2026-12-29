@@ -37,3 +37,4 @@ Shadow 1.0 Shadow.qml
 SmoothIcon 1.0 SmoothIcon.qml
 Welcome 1.0 Welcome.qml
 WorkspaceDrag 1.0 WorkspaceDrag.qml
+WorkspaceTarget 1.0 WorkspaceTarget.qml

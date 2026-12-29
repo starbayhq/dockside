@@ -18,6 +18,20 @@ function input(available, options = {}) {
   }
 }
 
+test("the keyboard menu includes folded stacks and empty numbers in dock order", () => {
+  const i = input(4000, {
+    button: true, pins: 2, folders: 1, minimized: Windows.minimizedGroup(3, -1),
+    sections: [group("1", 0, { active: true }), group("2", 2, { folded: true })]
+  })
+  assert.deepEqual(Fit.hidden(i), [
+    { kind: "button" }, { kind: "pin", key: "", index: 0 }, { kind: "pin", key: "", index: 1 },
+    { kind: "workspace", key: "1" }, { kind: "workspace", key: "2" },
+    { kind: "app", key: "2", index: 0 }, { kind: "app", key: "2", index: 1 },
+    { kind: "folder", key: "", index: 0 },
+    ...[0, 1, 2].map(index => ({ kind: "minimized", key: "minimized", index }))
+  ])
+})
+
 test("unconstrained geometry includes every gap, separator, label and stack", () => {
   const p = Fit.plan(input(4000, {
     button: true, pins: 3, folders: 2, minimized: Windows.minimizedGroup(2, -1)
@@ -243,6 +257,54 @@ test("overflow keeps a minimized stack whole and gives hovered cards priority", 
   }
 })
 
+test("a fourth icon never displaces an already fitted fan", () => {
+  for (const tray of [false, true]) {
+    function layout(n) {
+      const sections = [group("1", 9, { active: true })]
+      if (!tray) sections.push(group("2", n, { folded: true }))
+      return input(tray ? 361 : 372, {
+        sections, vertical: true, button: true, pins: 15,
+        minimized: Windows.minimizedGroup(tray ? n : 0, -1)
+      })
+    }
+    let before = layout(3), p = Fit.plan(before)
+    assert.equal(p.width, before.available)
+    for (const count of [4, 8, 3]) {
+      const next = layout(count)
+      p = Fit.refit(next, before, p)
+      assert.equal(p.rows[tray ? "minimized" : "2"].count, count)
+      assert.equal(p.width, before.available)
+      assert.ok(!Fit.hidden(next, p).some(e => e.kind === (tray ? "minimized" : "app")))
+      before = next
+    }
+  }
+})
+
+test("short edges leave an app to pick on both the hovered and the active workspace", () => {
+  const sections = Array.from({ length: 10 }, (_, i) => group(String(i + 1), 3, {
+    active: i === 0, folded: i > 0 && i !== 9, visit: i === 9 ? 0 : -1
+  }))
+  const i = input(160, { vertical: true, sections, hot: "10" })
+  const p = Fit.plan(i)
+  assert.ok(p.width <= i.available)
+  assert.ok(p.rows["10"].count && p.rows["1"].count)
+  assert.equal(Fit.hidden(i, p).filter(e => e.kind === "workspace").length, sections.length - p.ids.length)
+})
+
+test("opening a tray can borrow space from empty numbers and closing it restores the fan", () => {
+  const layout = open => input(270, {
+    vertical: true, size: 72, scale: 2, md: 12, side: 10, sm: 8, xs: 6,
+    sections: [1, 2, 3, 4, 5, 10].map(n => group(String(n), 0, { active: n === 10 })),
+    hot: open ? "minimized" : "", minimized: Windows.minimizedGroup(4, open ? 0 : -1)
+  })
+  const rest = Fit.plan(layout(false))
+  assert.ok(!rest.overflow)
+  const open = Fit.plan(layout(true), rest)
+  assert.ok(open.rows.minimized.count > 0 && !open.rows.minimized.folded)
+  assert.ok(open.rows["10"].visible)
+  assert.deepEqual(Fit.plan(layout(false), open), rest)
+})
+
 test("fold animations reserve the full row width even at normal spacing", () => {
   const i = input(2000, {
     sections: [group("1", 3, { folded: true })],
@@ -293,6 +355,18 @@ test("overflow does not move an app back and forth at the threshold", () => {
   assert.equal(Fit.plan(input(edge + 8, many), first).rows["1"].count, first.rows["1"].count + 1)
 })
 
+test("an empty dock never offers an empty overflow list during a resize", () => {
+  for (const available of [0, 1, 7, 12, 32, 160]) {
+    const empty = input(available, { sections: [] })
+    const button = Fit.plan({ ...empty, button: true })
+    for (const p of [Fit.plan(empty), Fit.plan(empty, button)]) {
+      assert.ok(!p.overflow)
+      assert.equal(p.width, p.edge * 2)
+      assert.ok(p.width <= available)
+    }
+  }
+})
+
 test("every hidden app, number, folder and button is reachable exactly once", () => {
   for (const scale of [0.85, 1, 1.5, 2]) {
     let prev
@@ -307,6 +381,7 @@ test("every hidden app, number, folder and button is reachable exactly once", ()
       prev = p
       assert.ok(p.width <= w && p.width >= 0, `width ${p.width} at ${w} scale ${scale}`)
       assert.ok(p.size >= Math.round(24 * scale))
+      assert.ok(p.width >= Math.min(w, Fit.minimumSize(i.size, scale)))
       const hidden = Fit.hidden(i, p)
       assert.equal(p.overflow, !!hidden.length)
       assert.equal(new Set(hidden.map(e => JSON.stringify(e))).size, hidden.length)

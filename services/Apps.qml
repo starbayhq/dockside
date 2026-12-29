@@ -39,20 +39,32 @@ Item {
   // One wait per app across all displays. A window that moves or changes
   // focus isn't the new one, even if another window closed in the meantime.
   property var windows: []
+  property var minimized: []
   property var launches: []
+  // Only the dot follows pin changes. A request for a particular terminal
+  // must still wait for that terminal, even when several share an icon.
+  readonly property var launchKeys: launches.map(l => apps.keyFor(l.key))
   property bool interrupted: false
   onInterruptedChanged: if (interrupted && launches.length) launches = []
   function trackLaunch(key) {
     if (interrupted) return
     var others = launches.filter(function(l) { return l.key !== key })
-    var known = windows.filter(function(w) { return w.key === key }).map(function(w) { return w.toplevel })
+    // Restoring a window that was already parked isn't a new launch.
+    var known = new Set(windows.concat(minimized).map(function(w) { return w.toplevel }))
     launches = others.concat([{ key: key, known: known, until: Date.now() + 10000 }])
   }
   onWindowsChanged: if (launches.length) settle()
+  function opened(launch, w) {
+    if (!w.toplevel || launch.known.has(w.toplevel)) return false
+    if (w.key === launch.key) return true
+    const key = w.toplevel.appId ? apps.resolve(w.toplevel.appId) : w.key
+    return AppNames.launcherKey(DesktopEntries, key, launch.key === "omarchy-terminal",
+                                launch.key === "omarchy-browser") === launch.key
+  }
   function settle() {
     var now = Date.now()
     launches = launches.filter(function(l) {
-      return l.until > now && !windows.some(function(w) { return w.key === l.key && !l.known.includes(w.toplevel) })
+      return l.until > now && !windows.some(function(w) { return apps.opened(l, w) })
     })
   }
   // The oldest request expires first. No polling while apps are starting.

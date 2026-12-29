@@ -10,6 +10,7 @@ import "../core/Icons.js" as Icons
 Card {
   id: menu
   objectName: "docksideMenu"
+  Accessible.role: Accessible.PopupMenu
 
   required property var dockWindow
   readonly property var dock: dockWindow.dock
@@ -26,11 +27,7 @@ Card {
   function isHidden(entry) { return !!entry.parentGroup && menu.folded[entry.parentGroup] === true }
   function usable(entry) { return !!entry && entry.header === undefined && !isHidden(entry) }
 
-  // The same menu with another window focused keeps its selection and scroll.
-  property var shown: null
   function reset() {
-    if (shown && shown === entries[0]) return
-    shown = entries[0] && entries[0].choices ? entries[0] : null
     folded = ({})
     var index = entries.findIndex(function(e) { return e.defaultAction === true })
     currentIndex = index >= 0 ? index : entries.findIndex(function(e) { return usable(e) && !e.toggle })
@@ -52,12 +49,44 @@ Card {
     if (top < rowsView.contentY) rowsView.contentY = top
     else if (row.y + row.height > rowsView.contentY + rowsView.height) rowsView.contentY = row.y + row.height - rowsView.height
   }
-  function step(by) {
-    var n = entries.length, index = currentIndex < 0 && by < 0 ? n : currentIndex
+  function step(by, start, inView) {
+    var n = entries.length, index = start < 0 && by < 0 ? n : start, nearest = -1
     for (var i = 0; i < n; i++) {
       index = (index + by + n) % n
-      if (usable(entries[index])) { gate.reset(); currentIndex = index; return }
+      if (!usable(entries[index])) continue
+      if (inView) {
+        const row = rows.itemAt(index)
+        if (!row) continue
+        const y = row.y - rowsView.contentY
+        if (by > 0 ? y + row.height <= 0 : y >= rowsView.height) continue
+        if (nearest < 0) nearest = index
+        if (y < 0 || y + row.height > rowsView.height) continue
+      }
+      select(index)
+      return
     }
+    // A very short view may hold only a heading or part of a row.
+    if (nearest >= 0) select(nearest)
+  }
+  function select(index) {
+    if (rowsView.moving) rowsView.cancelFlick()
+    gate.reset()
+    currentIndex = index
+    Qt.callLater(menu.reveal)
+  }
+  // Headings take space, folded rows take none. Move by the height of
+  // the view, keeping a row in common between two consecutive pages.
+  function page(by) {
+    column.forceLayout()
+    const start = rows.itemAt(currentIndex)
+    if (!start) { step(-by, -1, true); return }
+    var target = currentIndex
+    for (var i = currentIndex + by; i >= 0 && i < entries.length; i += by) {
+      if (!usable(entries[i])) continue
+      if (target !== currentIndex && Math.abs(rows.itemAt(i).y - start.y) + start.height > rowsView.height) break
+      target = i
+    }
+    select(target)
   }
   function fold(id, on) {
     var next = Object.assign({}, folded)
@@ -77,10 +106,19 @@ Card {
   }
   function back() {
     if (entries[0] && entries[0].back) activate(0)
-    else menus.close()
+    else menus.closeContext()
   }
-  Keys.onUpPressed: step(-1)
-  Keys.onDownPressed: step(1)
+  // After a manual scroll, resume at the nearest fully visible row.
+  Keys.onUpPressed: step(-1, currentIndex, currentIndex < 0)
+  Keys.onDownPressed: step(1, currentIndex, currentIndex < 0)
+  Keys.onPressed: function(event) {
+    if (event.key === Qt.Key_Home) step(1, -1)
+    else if (event.key === Qt.Key_End) step(-1, -1)
+    else if (event.key === Qt.Key_PageUp) page(-1)
+    else if (event.key === Qt.Key_PageDown) page(1)
+    else return
+    event.accepted = true
+  }
   Keys.onReturnPressed: activate(currentIndex)
   Keys.onEnterPressed: activate(currentIndex)
   Keys.onSpacePressed: activate(currentIndex)
@@ -163,6 +201,9 @@ Card {
     contentHeight: column.implicitHeight
     boundsBehavior: Flickable.StopAtBounds
     clip: true
+    // Scrolling by hand takes over from the keyboard. Never leave
+    // Enter pointing at a command that can scroll out of sight.
+    onMovementStarted: menu.currentIndex = -1
     onHeightChanged: Qt.callLater(menu.reveal)
 
     Column {
@@ -184,8 +225,23 @@ Card {
           readonly property bool selected: index === menu.currentIndex && !header
           readonly property color ink: selected ? Look.selectedForeground : Look.foreground
           readonly property color mark: selected ? Look.selectedAccent : Look.accent
-          readonly property bool checked: modelData.checked === true
+          // A focus or settings change moves only the mark, leaving the
+          // rows, selection and scroll position intact.
+          readonly property bool checked: modelData.toplevel
+            ? modelData.toplevel === menu.dock.focusedWindow?.toplevel : !!modelData.checked?.()
           readonly property string meta: toggle ? modelData.count || "" : modelData.note || ""
+
+          Accessible.role: header ? Accessible.StaticText : Accessible.MenuItem
+          Accessible.ignored: line || !visible
+          Accessible.name: label.text
+          Accessible.selectable: !header
+          Accessible.selected: selected
+          Accessible.focused: selected && menu.activeFocus
+          Accessible.checkable: !!modelData.toplevel || modelData.checked !== undefined
+          Accessible.checked: checked
+          Accessible.expandable: toggle
+          Accessible.expanded: toggle && !folded
+          Accessible.onPressAction: menu.activate(index)
 
           visible: !menu.isHidden(modelData)
           width: column.width
@@ -320,6 +376,7 @@ Card {
     }
   }
 
-  Fade { view: rowsView; over: menu.color; atTop: true }
-  Fade { view: rowsView; over: menu.color }
+  readonly property Item selectedRow: rows.count ? rows.itemAt(currentIndex) : null
+  Fade { view: rowsView; over: menu.color; selection: menu.selectedRow; atTop: true }
+  Fade { view: rowsView; over: menu.color; selection: menu.selectedRow }
 }

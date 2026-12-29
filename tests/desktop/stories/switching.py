@@ -118,8 +118,11 @@ run('dock.children.find(i => named(i) === "Windows").checkAttention("urgent", do
 until(lambda: shows("IconStack", urgent=True))
 until(lambda: len(now := heights()) == 2 and all(y < before for y, before in zip(now, rest)))
 assert rect("IconStack") == stack
-# A folded workspace still takes a click and opens the correct row.
-click(spot("IconStack")); until(workspace, 1)
+# Holding the button past the hover delay shouldn't open the stack
+# under the press and lose the click.
+pointer.jump(*spot("IconStack")); pointer.button(1)
+stays(lambda: shows("Section", ws=1, collapsed=True), True, .7)
+pointer.button(0); until(workspace, 1)
 until(lambda: shows("Section", ws=1, active=True))
 click(app("htop", 1)); until(focused, "htop 1")
 away()

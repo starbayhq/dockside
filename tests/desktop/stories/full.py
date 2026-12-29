@@ -23,6 +23,11 @@ def fitted():
 assert items() == [18, 4, 4, 4, 4]
 assert 0 < len(fitted()) < sum(items())
 until(lambda: inside("AppIcon"), len(fitted()))
+# An extra slot must never push icons into overflow or spill off screen.
+drag(app(fitted()[0]), (250, 140), drop=False)
+until(lambda: run("dock.dockWindows[0].iconDragging"))
+assert inside("WorkspaceTarget") == 0
+pointer.button(0); until(lambda: not run("dock.dockWindows[0].iconDragging"))
 # A stack in the overflow list is idle until opened, and goes idle again on close.
 icon = "dock.dockWindows[0].folderIcon(0)"
 assert run("dock.dockWindows[0].fit.folders === 0")
@@ -38,7 +43,22 @@ assert run("""(() => {
     return list.rows.filter(e => e.kind === "app").length
 })()""") == sum(items()) - len(fitted())
 x, y, w, h = rect("OverflowMenu"); assert x >= 0 and y >= 0 and x + w <= 640 and y + h <= 400
-# By keys to the last app, which gets the focus.
+# Long jumps keep the current row on screen, even across unloaded delegates.
+def selection():
+    return run("""(() => {
+        const menu = windows().find(o => named(o) === "Overlay").contentItem.children
+            .find(i => i.item && named(i.item) === "OverflowMenu").item
+        const list = menu.children.find(c => c.currentIndex !== undefined)
+        const row = list.currentItem
+        return [list.currentIndex, list.count, !!row && row.y >= list.contentY
+            && row.y + row.height <= list.contentY + list.height]
+    })()""")
+count = selection()[1]
+key("End"); until(selection, [count - 1, count, True])
+key("Page_Up"); until(lambda: (s := selection())[0] < count - 1 and s[2])
+key("Page_Down"); until(selection, [count - 1, count, True])
+key("Home"); until(selection, [0, count, True])
+# Arrow keys and Enter still work after jumping.
 key("Down", "Up", "Return"); until(lambda: shows("OverflowMenu"), False)
 
 # On a side edge the overflow label still fits, with the panel already
@@ -58,6 +78,15 @@ assert before == layers()["dockside"] and before[0] <= x and x + width <= before
 away(); goto(1); sleep(.5)
 was = fitted()
 assert not all(f"app{i}" in was for i in range(len(extras)))
+# Scrolling past the last visible application reaches the first one in ».
+last, hidden = run("""(() => {
+    const w = dock.dockWindows[0], n = w.fit.rows[1].count
+    return w.sectionsById[1].items.slice(n - 1, n + 1).map(i => i.key)
+})()""")
+assert last in was and hidden not in was
+click(app(last)); until(focused, last)
+point(spot("Digit", text="1")); pointer.wheel(1); until(focused, hidden)
+away()
 index = next(i for i in range(len(extras)) if f"app{i}" in was)
 extras[index].kill()
 until(lambda: query("windowCount"), 33)

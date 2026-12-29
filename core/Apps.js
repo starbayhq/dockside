@@ -160,6 +160,15 @@ function create(desktop) {
 }
 
 // Omarchy's Terminal and Browser entries launch a different desktop app.
+function launcherKey(desktop, key, terminal, browser) {
+  if (!terminal && !browser) return key
+  var entry = desktop.byId(key)
+  var categories = entry && entry.categories || []
+  if (terminal && categories.indexOf("TerminalEmulator") >= 0) return "omarchy-terminal"
+  if (browser && categories.indexOf("WebBrowser") >= 0) return "omarchy-browser"
+  return key
+}
+
 // A kept launcher stands for those windows, unless the app has its own pin.
 // Keep the desktop lookup cache when pins change.
 function withPins(desktop, resolve, pins) {
@@ -168,13 +177,7 @@ function withPins(desktop, resolve, pins) {
   if (!terminal && !browser) return resolve
   return function(appId) {
     var key = resolve(appId)
-    if (pins.includes(key)) return key
-    var entry = desktop.byId(key)
-    if (!entry) return key
-    var categories = entry.categories || []
-    if (terminal && categories.indexOf("TerminalEmulator") >= 0) return "omarchy-terminal"
-    if (browser && categories.indexOf("WebBrowser") >= 0) return "omarchy-browser"
-    return key
+    return pins.includes(key) ? key : launcherKey(desktop, key, terminal, browser)
   }
 }
 

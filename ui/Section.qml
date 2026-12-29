@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell.Hyprland
 import qs.Commons
-import qs.Commons as Commons
 import "../core/Config.js" as Config
 import "../core/Fit.js" as Fit
 import "../core/Workspaces.js" as Workspaces
@@ -10,7 +9,7 @@ import "../core/Workspaces.js" as Workspaces
 // One workspace: its number, then its apps. One that isn't in front folds into a
 // small stack of icons, and opens when the pointer rests on it or it comes to the
 // front. A click on the number or the stack goes there, a drag of the number
-// moves the whole workspace.
+// moves the whole workspace. Scroll on the number to step through its windows.
 Item {
   id: sec
 
@@ -26,8 +25,11 @@ Item {
   readonly property string layout: held ? held.layout : dock.config.layoutIcons ? dock.spaces.layoutOf(key) : ""
   readonly property var items: section ? section.items : []
   readonly property bool active: !!section && section.active
-  // The one before stays open while the pointer is on the dock and there is room.
-  onActiveChanged: if (!active && section && dockWindow.engaged && !dockWindow.fitFrozen) dockWindow.keepOpen(key)
+  onActiveChanged: {
+    if (active && dockWindow.previewSection === sec) dockWindow.closePreview()
+    // Keep the old row open while the pointer is on the dock and there is room.
+    if (!active && section && dockWindow.engaged && !dockWindow.fitFrozen) dockWindow.keepOpen(key)
+  }
 
   // Only a number, when nothing is open on it.
   readonly property bool filled: items.length > 0 || changing
@@ -141,6 +143,10 @@ Item {
   KeyedModel { id: keys }
   onRowItemsChanged: syncKeys()
   Component.onCompleted: { rowBuilt = showRow; syncKeys(); arrived = true }
+  // Disconnecting a display can retire the model's QML context while
+  // an update to the fitted prefix is still queued.
+  property bool alive: true
+  Component.onDestruction: alive = false
   function syncKeys() {
     // On a compressed dock the fold and fitted count can change in
     // either order. Wait for both before building the new prefix.
@@ -148,7 +154,7 @@ Item {
     else applyKeys()
   }
   function applyKeys() {
-    if (!showRow) return
+    if (!alive || !showRow) return
     // A different window of the same app can take focus without any app
     // entering or leaving. No cells need moving or animating in that case.
     if (rowItems.length === keys.count && !leaving.size
@@ -166,7 +172,7 @@ Item {
   // A delegate can outlive its section's QML context. Queue cleanup on
   // the section and handle all cells that finished on the same frame.
   function finishDepartures() {
-    if (!leaving.size) return
+    if (!alive || !leaving.size) return
     var rest = new Set(leaving)
     for (var i = cells.count - 1; i >= 0; i--) {
       var cell = cells.itemAt(i)
@@ -224,7 +230,7 @@ Item {
 
   HoverHandler {
     id: hover
-    onHoveredChanged: if (!hovered && sec.dockWindow.previewSection === sec) sec.dockWindow.previewHovered(false)
+    onHoveredChanged: if (sec.dockWindow.previewSection === sec) sec.dockWindow.previewHovered(hovered)
   }
   // A quick sweep across stacks should not request the entire client list
   // for every one. Still prefetch positions well before the 450 ms dwell.
@@ -237,7 +243,7 @@ Item {
     }
   }
   Timer {
-    running: hover.hovered && sec.dockWindow.canDwell
+    running: hover.hovered && sec.dockWindow.canDwell && !stackMouse.pressed && !numberMouse.pressed
     interval: 450
     onTriggered: {
       sec.dockWindow.dwell(sec)
@@ -246,6 +252,11 @@ Item {
   }
 
   // ---- its number -------------------------------------------------------------------
+
+  function visit() {
+    if (gone || !dockWindow.shown || dockWindow.fitFrozen) return
+    dockWindow.goTo(ws)
+  }
 
   Item {
     id: labelBox
@@ -279,7 +290,7 @@ Item {
           && tight.height + 2 * Math.abs(sec.dockWindow.iconOffsetY) + 2 <= number.height
         x: parent.width / 2 + sec.dockWindow.iconOffsetX - (tight.x + tight.width / 2)
         y: parent.height / 2 + sec.dockWindow.iconOffsetY - (baselineOffset + tight.y + tight.height / 2)
-        text: Workspaces.spaceSlot(sec.ws)
+        text: sec.dockWindow.workspaceLabel(sec.ws)
         font.family: Look.fontFamily
         font.pixelSize: sec.dockWindow.labelSize
         color: number.warning ? sec.ink.warning : font.bold ? sec.ink.accent : sec.ink.text
@@ -305,20 +316,48 @@ Item {
     }
 
     MouseArea {
+      id: numberMouse
       anchors.fill: parent
       acceptedButtons: Qt.LeftButton | Qt.RightButton
+      Accessible.role: Accessible.PageTab
+      Accessible.name: sec.dockWindow.workspaceName(sec.ws)
+      Accessible.ignored: sec.gone
+      Accessible.selectable: true
+      Accessible.selected: sec.active
+      Accessible.onPressAction: if (canVisit()) sec.visit()
+      Accessible.onScrollUpAction: if (canVisit()) sec.dock.cycleWorkspace(sec.section, -1, false)
+      Accessible.onScrollDownAction: if (canVisit()) sec.dock.cycleWorkspace(sec.section, 1, false)
       cursorShape: sec.lifted ? Qt.ClosedHandCursor : Qt.PointingHandCursor
       preventStealing: true
       property point pressAt
+      property int pressButton: Qt.NoButton
       property bool moved: false
+      // Use the same notch size as Omarchy's workspace buttons. Leave
+      // unfinished touchpad gestures behind when moving to another number.
+      property real wheelRemainder: 0
+      hoverEnabled: true
+      onExited: wheelRemainder = 0
+      function canVisit() {
+        return visible && !sec.gone && sec.dockWindow.shown && !sec.dockWindow.fitFrozen
+          && !sec.dockWindow.menuOpen && !sec.dockWindow.folderOpen
+      }
+      onWheel: function(event) {
+        if (!event.angleDelta.y || event.buttons || !sec.items.length || !canVisit()) return
+        const wheel = Util.wheelSteps(wheelRemainder, event.angleDelta.y)
+        wheelRemainder = wheel.remainder
+        if (wheel.steps) sec.dock.cycleWorkspace(sec.section, -wheel.steps, true)
+      }
       function at(event) { return mapToItem(sec.dockWindow.contentItem, event.x, event.y) }
       onPressed: function(event) {
+        // Keep the first grab even before the label has lifted.
+        if (pressButton !== Qt.NoButton) return
         if (sec.dockWindow.dragging || sec.dock.spaces.reordering) { event.accepted = false; return }
+        pressButton = event.button
         pressAt = at(event)
         moved = false
       }
       onPositionChanged: function(event) {
-        if (!(pressedButtons & Qt.LeftButton)) return
+        if (pressButton !== Qt.LeftButton || !(pressedButtons & Qt.LeftButton)) return
         var p = at(event)
         if (!moved && Math.hypot(p.x - pressAt.x, p.y - pressAt.y) > 6) {
           moved = true
@@ -327,16 +366,20 @@ Item {
         if (sec.lifted) sec.sorter.move(p)
       }
       onReleased: function(event) {
-        if (!sec.lifted) return
-        sec.sorter.move(at(event))
-        sec.sorter.release()
+        if (event.button !== pressButton) return
+        pressButton = Qt.NoButton
+        if (sec.lifted) {
+          sec.sorter.move(at(event))
+          sec.sorter.release()
+        } else if (!moved && containsMouse) {
+          if (event.button === Qt.RightButton) sec.dockWindow.menus.openSettings(labelBox)
+          else sec.visit()
+        }
       }
-      onClicked: function(event) {
-        if (moved) return
-        if (event.button === Qt.RightButton) sec.dockWindow.menus.openSettings(labelBox)
-        else sec.dock.goTo(sec.ws)
+      onCanceled: {
+        pressButton = Qt.NoButton
+        if (sec.lifted) sec.sorter.cancel()
       }
-      onCanceled: if (sec.lifted) sec.sorter.cancel()
     }
   }
 
@@ -481,13 +524,20 @@ Item {
         items: sec.items.slice(0, Math.min(sec.count, Fit.STACK_MAX))
         agentState: sec.collapsed ? sec.agentState : ""
         urgent: sec.urgent && sec.dock.config.attention === "bounce"
-        enabled: sec.collapsed || content.clipped
-        onClicked: sec.dock.goTo(sec.ws)
       }
       // A single fade keeps the two pictures complementary, even when
       // another switch reverses the fold before it finishes.
       opacity: 1 - row.opacity
       visible: opacity > 0
+    }
+    // Keep a press until release, even if the fan finishes fading
+    // before the row finishes opening under the pointer.
+    MouseArea {
+      id: stackMouse
+      anchors.fill: parent
+      enabled: sec.count > 0 && !sec.gone && (content.clipped || pressed)
+      cursorShape: Qt.PointingHandCursor
+      onClicked: sec.visit()
     }
   }
 }

@@ -29,6 +29,16 @@ class Pointer:
         n = max(1, ms // 12); a, b = self.x, self.y
         for i in range(1, n + 1): self.jump(a + (x - a) * i / n, b + (y - b) * i / n); time.sleep(0.012)
     def button(self, down, code=0x110): self.send(5, 2, struct.pack("III", self.t(), code, int(down))); self.frame()
+    def wheel(self, steps):
+        # Vertical axis, positive down. Send both the distance and the notch count.
+        self.send(5, 5, struct.pack("I", 0))
+        self.send(5, 7, struct.pack("IIii", self.t(), 0, steps * 15 * 256, steps))
+        self.frame()
+    def finger(self, distance):
+        # A touchpad delivers a continuous axis without a notch count.
+        self.send(5, 5, struct.pack("I", 1))
+        self.send(5, 3, struct.pack("IIi", self.t(), 0, round(distance * 256)))
+        self.frame()
     def click(self, x=None, y=None, code=0x110):
         if x is not None: self.move(x, y)
         time.sleep(0.05); self.button(1, code); time.sleep(0.04); self.button(0, code); time.sleep(0.05)

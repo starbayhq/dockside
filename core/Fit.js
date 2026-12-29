@@ -5,6 +5,7 @@
 // folds and the theme enter the solver. Never measure a live (possibly
 // hidden, animating, or already compressed) delegate to decide if it fits.
 var STACK_MAX = 3
+function minimumSize(size, scale) { return Math.min(size, Math.round(24 * scale)) }
 function stackSize(size) { return Math.round(size * 0.82) }
 function stackStep(small) { return Math.round(small * 0.42) }
 // A fan is one wide slot. Its outer icons keep the same inset as the
@@ -131,6 +132,10 @@ function refit(input, before, prev) {
   return Object.assign({}, prev, { width: width, expandedWidth: expanded, rows: rows })
 }
 
+function priorityKey(input) {
+  return input.hot + "/" + input.sections.filter(function(s) { return s.active }).map(function(s) { return s.key }).join()
+}
+
 function plan(input, prev) {
   var room = Math.max(0, input.available)
   var p = { rows: {}, button: input.button, pins: input.pins, folders: input.folders, overflow: false, level: 0 }
@@ -138,12 +143,13 @@ function plan(input, prev) {
   groups.forEach(function(g) {
     p.rows[g.key] = { count: g.count, folded: g.folded, visible: true }
   })
-  // On the way back out require a little headroom. Rebuild every candidate
-  // from current data: reusing an old cut could hide a new active workspace.
+  // Require headroom to reverse a cut, except when the user changes
+  // workspace or stops hovering a row. The whole dock might fit again.
+  var previous = prev && prev.overflow && prev.priority !== priorityKey(input) ? null : prev
   var margin = Math.round(8 * input.scale)
   function fits(level) {
     p.level = level
-    return measure(input, p) <= room - (prev && level < prev.level ? margin : 0)
+    return measure(input, p) <= room - (previous && level < previous.level ? margin : 0)
   }
   function done() {
     // Opening one row doesn't change its neighbors. Keep their objects
@@ -161,6 +167,15 @@ function plan(input, prev) {
     p.ids = prev && prev.ids.length === ids.length && ids.every(function(id, i) { return id === prev.ids[i] })
       ? prev.ids : ids
     return p
+  }
+
+  // While an output resizes even the end padding can be too wide.
+  // With nothing to put behind », leave only the padding that fits.
+  if (!input.sections.length && !input.minimized.count && !p.button && !p.pins && !p.folders) {
+    metrics(input, p, input.size, 0)
+    p.edge = Math.min(p.edge, Math.floor(room / 2))
+    p.width = 2 * p.edge
+    return done()
   }
 
   // First close up the spaces. Keep the vertical room for the running dots.
@@ -182,20 +197,19 @@ function plan(input, prev) {
     if (fits(1 + (j + 1) / groups.length)) return done()
   }
 
-  var floor = Math.min(input.size, Math.round(24 * input.scale))
+  var floor = minimumSize(input.size, input.scale)
   for (var size = input.size - 1; size >= floor; size--) {
     metrics(input, p, size, 1)
     if (fits(2 + (input.size - size) / (input.size - floor))) return done()
   }
   // An item disappearing must never *introduce* overflow through hysteresis.
-  if (p.width <= room && !(prev && prev.overflow)) return done()
-  overflow(input, p, room, prev && prev.overflow ? prev : null, margin)
+  if (p.width <= room && !(previous && previous.overflow)) return done()
+  overflow(input, p, room, previous && previous.overflow ? previous : null, margin)
   return done()
 }
 
-// Start with » and buy back the workspace numbers before spending room on
-// icons. Keep prefixes, so positions agree with the source model. Search long
-// rows without visiting every icon.
+// Start with » and keep prefixes, so positions agree with the source
+// model. Search long rows without visiting every icon.
 function overflow(input, p, room, prev, margin) {
   p.overflow = true
   // Keep the counts used for this cut. Metadata-only updates must not reset
@@ -212,10 +226,7 @@ function overflow(input, p, room, prev, margin) {
     p.rows[k].count = 0
     p.rows[k].visible = false
   })
-  // Apply the same hysteresis at individual cut points. A new priority
-  // starts fresh, so a hidden workspace can come to the front immediately.
-  p.priority = input.hot + "/" + input.sections.filter(function(s) { return s.active }).map(function(s) { return s.key }).join()
-  if (prev && p.priority !== prev.priority) prev = null
+  p.priority = priorityKey(input)
   function fitsCut(before, after) {
     return measure(input, p) <= room - (prev && after > before ? margin : 0)
   }
@@ -233,40 +244,52 @@ function overflow(input, p, room, prev, margin) {
     }
     obj[key] = lo
   }
-  function priority(g) {
-    return g.key === input.hot ? 4 : g.active ? 3 : g.visit >= 0 ? 2 : g.count ? 1 : 0
-  }
-  var sections = input.sections.slice().sort(function(a, b) { return priority(b) - priority(a) })
-  sections.forEach(function(s) {
+  function showNumber(s) {
+    if (s.extra) return
     var before = prev && prev.rows[s.key]
     tryFlag(p.rows[s.key], "visible", before && before.visible)
-  })
-  var groups = sections.concat([input.minimized]).sort(function(a, b) { return priority(b) - priority(a) })
+  }
   function keep(g, first) {
     var r = p.rows[g.key]
     if (!g.count || (!g.extra && !r.visible)) return
     var before = prev && prev.rows[g.key]
     if (r.folded) {
       r.count = g.count
-      if (!fitsCut(before && before.count, r.count)) r.count = 0
+      // Beyond three, more apps add no width to a fan.
+      if (!fitsCut(before && before.count, Math.min(STACK_MAX, r.count))) r.count = 0
     } else fill(r, "count", first ? 1 : g.count, before && before.count)
   }
-  var primary = groups.filter(function(g) { return priority(g) >= 3 })
+  // Qt's Array.sort can reorder equal priorities. Preserve dock order
+  // within each group so a short edge doesn't skip arbitrary numbers.
+  var primary = [], visited = [], occupied = [], empty = []
+  input.sections.forEach(function(s) {
+    if (s.key === input.hot) primary.unshift(s)
+    else if (s.active) primary.push(s)
+    else if (s.visit >= 0) visited.push(s)
+    else if (s.count) occupied.push(s)
+    else empty.push(s)
+  })
+  var trayFirst = input.hot === input.minimized.key
+  if (trayFirst) primary.unshift(input.minimized)
+  var others = visited.concat(occupied, empty)
+  // Leave one app to choose in the current and hovered rows before
+  // spending the last few cells on other workspace numbers.
+  primary.forEach(showNumber)
   primary.forEach(function(g) { keep(g, true) })
+  others.forEach(showNumber)
   primary.forEach(function(g) { keep(g, false) })
   if (input.button) tryFlag(p, "button", prev && prev.button)
-  // On hover the minimized windows get the same first pass as the active
-  // workspace, even if only one card fits.
-  if (priority(input.minimized) < 3) keep(input.minimized, false)
-  groups.forEach(function(g) { if (g !== input.minimized && priority(g) < 3) keep(g, false) })
+  if (!trayFirst) keep(input.minimized, false)
+  others.forEach(function(g) { keep(g, false) })
   fill(p, "pins", input.pins, prev && prev.pins)
   fill(p, "folders", input.folders, prev && prev.folders)
   measure(input, p)
 }
 
-// The overflow list is built only while open. A hidden number is itself
-// actionable, even when the workspace has no apps.
+// Without a layout to subtract, the keyboard menu gets the entire dock,
+// including folded rows. Each number works even if its workspace is empty.
 function hidden(input, p) {
+  if (!p) p = { button: false, pins: 0, folders: 0, rows: { minimized: { count: 0 } } }
   var out = []
   function rest(kind, key, from, count) {
     for (var i = from; i < count; i++) out.push({ kind: kind, key: key, index: i })

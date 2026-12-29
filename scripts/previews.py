@@ -238,12 +238,18 @@ def preview(folder, name, key, kind, look):
             check_source(path, key)
             return
         with source as f:
-            check_source(path, key, f)
+            size = check_source(path, key, f).st_size
             if kind == "text":
                 if look:
+                    import codecs
                     import json
                     data = f.read(32768)
-                    payload = None if b"\0" in data else json.dumps({"text": data.decode("utf-8", "replace")})
+                    payload = None
+                    if b"\0" not in data:
+                        # An excerpt can end inside a valid UTF-8 character.
+                        # Treat an incomplete sequence as broken only at EOF.
+                        text, _ = codecs.utf_8_decode(data, "replace", len(data) >= size)
+                        payload = json.dumps({"text": text})
                     check_source(path, key, f)
                     if payload is not None:
                         print(payload)
@@ -285,6 +291,14 @@ if __name__ == "__main__":
     import resource
 
     mode, folder, *args = sys.argv[1:]
+    # The copy helper uses the same file identity as a preview, without
+    # loading any decoders or creating a thumbnail cache.
+    if mode == "check" and len(args) == 1 and os.path.isabs(folder):
+        try:
+            check_source(folder, args[0])
+        except (OSError, SourceChanged):
+            sys.exit(1)
+        sys.exit(0)
     if mode not in ("thumbs", "look") or not os.path.isabs(folder) or not args or len(args) % 3:
         sys.exit(1)
     folder = folder.rstrip("/") or "/"

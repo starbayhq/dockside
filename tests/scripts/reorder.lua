@@ -13,6 +13,7 @@ local function open(id, display)
 end
 hl = {
   get_windows = function() return windows end,
+  get_monitor = function(name) return name == "DP-1" and { name = name } or nil end,
   get_workspace = function(id) return spaces[id] end,
   get_config = function() return "dwindle" end,
   dsp = {
@@ -54,9 +55,9 @@ local function fresh()
   one, two, four = open(1), open(2), open(4)
   save(4, "scrolling")
 end
-local function move(ids)
+local function move(ids, display)
   event, said = nil, ""
-  run(ids, "token")
+  run(ids, "token", display or "DP-1")
   assert(event == "dockside token ok" or event == "dockside token failed", event)
   return event == "dockside token ok"
 end
@@ -197,7 +198,11 @@ end
 assert(not move({ 2, 11 }))
 two.monitor.name = "DP-2"
 assert(not move({ 2, 1 }))
+-- 3 is empty. The only live workspace is visiting the other display.
+assert(not move({ 2, 3 }))
 two.monitor.name = "DP-1"
+-- The display can disappear while the drag is in progress.
+assert(not move({ 3, 5 }, "GONE"))
 untouched()
 
 -- A workspace lent by an unplugged display stays, and so does its origin.

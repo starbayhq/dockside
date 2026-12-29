@@ -74,15 +74,15 @@ Item {
   // With the same path, or an empty one if nothing moved.
   signal finished(var path)
 
-  function reorder(path) {
-    if (spaces.reordering || path.length < 2) return false
+  function reorder(path, monitor) {
+    if (spaces.reordering || path.length < 2 || !monitor) return false
     spaces.path = path
     spaces.started()
     // Hyprland runs the whole move at once (scripts/reorder.lua), then says so.
     var file = decodeURIComponent(Qt.resolvedUrl("../scripts/reorder.lua").toString().replace(/^file:\/\//, ""))
     answer.token = Date.now().toString(36)
     answer.restart()
-    Hyprland.dispatch("assert(loadfile(" + JSON.stringify(file) + "))({ " + path.map(Number).join(", ") + " }, \"" + answer.token + "\")")
+    Hyprland.dispatch(`assert(loadfile(${JSON.stringify(file)}))({ ${path.map(Number).join(", ")} }, "${answer.token}", ${JSON.stringify(monitor)})`)
     return true
   }
   function landed(ok) {

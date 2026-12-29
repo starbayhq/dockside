@@ -6,6 +6,20 @@ const Workspaces = core("Workspaces")
 
 const win = (key, ws, extra = {}) => ({ key, ws, address: key + ws, focused: false, ...extra })
 
+test("a new workspace follows the last one on its display, filling gaps only at the end", () => {
+  const next = (block, ...ids) => Workspaces.nextWorkspace(block, new Set(ids))
+  assert.equal(next(0), 1)
+  assert.equal(next(0, 1, 4, 11), 5)
+  assert.equal(next(1, 1, 9, 11, 13, 15), 16)
+  assert.equal(next(1, 1, 11, 13, 20), 12)
+  assert.equal(next(0, 1, 2, 3, 4, 5, 6, 7, 8, 9), 10)
+  assert.equal(next(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10), 0)
+  assert.equal(next(10, 101, 103), 104)
+  assert.equal(next(-1), 0)
+  assert.equal(next(214748364, 2147483647), 2147483641)
+  assert.equal(next(214748365), 0)
+})
+
 test("sections: the default workspaces, those with windows and the one in front, in order", () => {
   const windows = [win("zen", 1), win("foot", 1), win("chat", 3), win("foot", 9), win("foot", 1, { address: "second" })]
   const s = Workspaces.buildSections(windows, 2)
@@ -27,6 +41,19 @@ test("the first displayed window can arrive after another window of a visiting w
   const windows = [win("a", 11, { output: "old" }), win("b", 11, { output: "here" }), win("c", 1)]
   const sections = Workspaces.buildSections(windows, 1, 0, { block: 0, monitor: "here" })
   assert.deepEqual(sections.map(s => [s.id, s.items.map(i => i.key)]), [[1, ["c"]], [11, ["a", "b"]]])
+})
+
+test("a visiting workspace shows its apps on the display where the windows are", () => {
+  const windows = [win("editor", 2, { output: "there" }), win("logs", 12, { output: "there" })]
+  const home = { block: 0, monitor: "here" }, host = { block: 1, monitor: "there" }
+  assert.deepEqual(Workspaces.buildSections(windows, 1, 0, home), [])
+  const slots = Workspaces.buildSections(windows, 1, 5, home)
+  assert.deepEqual(slots[1].items, [])
+  assert.deepEqual(Workspaces.atFront(["editor"], slots, []), ["editor"])
+  const visiting = Workspaces.buildSections(windows, 2, 0, host)
+  assert.deepEqual(visiting.map(s => [s.id, s.active, s.items[0].key]),
+    [[12, false, "logs"], [2, true, "editor"]])
+  assert.deepEqual(Workspaces.atFront(["editor"], visiting, []), [])
 })
 
 test("what leaves a row keeps its place until it is gone", () => {

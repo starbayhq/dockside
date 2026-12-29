@@ -71,6 +71,21 @@ test("a grid drop uses a visible neighbor while preserving missing and running p
   assert.deepEqual(Config.pinBefore(list, "a"), ["missing", "running", "b", "c", "a"])
 })
 
+test("dropping beside an existing pin leaves hidden neighbors in place", () => {
+  const list = ["a", "running", "b", "missing", "c", "minimized"]
+  assert.equal(Config.pinBefore(list, "a", "b", "a"), list)
+  assert.equal(Config.pinBefore(list, "b", "b", "a"), list)
+  assert.equal(Config.pinBefore(list, "b", "c", "b"), list)
+  assert.equal(Config.pinBefore(list, "c", undefined, "c"), list)
+})
+
+test("the last grid slot stays ahead of pins outside the installed limit", () => {
+  const shown = Array.from({ length: Config.PINS_MAX }, (_, i) => "app" + i)
+  const list = ["missing", ...shown, "returned"]
+  const moved = Config.pinBefore(list, shown[0], undefined, shown.at(-1))
+  assert.deepEqual(moved, ["missing", ...shown.slice(1), shown[0], "returned"])
+})
+
 test("animations follow Omarchy, or the dock's own setting", () => {
   const cases = [["theme", false, 180], ["theme", true, 0], ["reduced", false, 90], ["reduced", true, 90], ["off", false, 0]]
   for (const [mode, off, ms] of cases) assert.equal(Config.motionDuration(mode, 180, off), ms)

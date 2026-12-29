@@ -59,9 +59,23 @@ PanelWindow {
     height: Math.min(Look.px(520), (panel.screen ? panel.screen.height : 1080) - Style.gapsOut * 2)
     color: Look.opaque
     focus: true
+    Accessible.role: Accessible.Dialog
+    Accessible.name: panel.t("settings.title") + " — " + panel.t("settings.page." + panel.page)
+    Accessible.focusable: true
+    Accessible.focused: activeFocus
     Keys.onEscapePressed: panel.close()
     Keys.onUpPressed: panel.step(-1)
     Keys.onDownPressed: panel.step(1)
+    Keys.onPressed: function(event) {
+      if (event.key !== Qt.Key_PageUp && event.key !== Qt.Key_PageDown) return
+      event.accepted = true
+      const before = scroller.contentY
+      const step = Math.max(1, scroller.height - Look.px(32))
+      scroller.cancelFlick()
+      Util.clampContentY(scroller, before + (event.key === Qt.Key_PageUp ? -step : step))
+      // An off-screen control mustn't keep reacting to the keyboard.
+      if (before !== scroller.contentY) card.forceActiveFocus()
+    }
     // Tab goes through the page, which follows. When what had the keyboard is
     // gone or hidden, such as a folder's button, it comes back here.
     readonly property Item focused: Window.activeFocusItem
@@ -90,51 +104,57 @@ PanelWindow {
       Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: Style.spacing.hairline; color: Look.line }
     }
 
-    Column {
+    ListView {
       id: sidebar
       x: card.borderLeft + Look.px(8)
       y: header.y + header.height + Look.px(8)
       width: Look.px(180)
-      Repeater {
-        model: panel.pages
-        delegate: Rectangle {
-          id: entry
-          required property var modelData
-          required property int index
-          readonly property bool selected: index === panel.pageIndex
-          width: sidebar.width
-          height: Look.px(38)
-          Accessible.role: Accessible.PageTab
-          Accessible.name: panel.t("settings.page." + modelData.name)
-          Accessible.selected: selected
-          Accessible.onPressAction: panel.dock.settingsPage = modelData.name
-          radius: Style.cornerRadius
-          color: selected ? Look.selectedBackground : entryMouse.containsMouse ? Util.alpha(Look.foreground, 0.04) : "transparent"
-          Label {
-            x: Look.px(12)
-            width: Look.px(18)
-            anchors.verticalCenter: parent.verticalCenter
-            horizontalAlignment: Text.AlignHCenter
-            text: Icons.glyph(entry.modelData.icon)
-            color: entry.selected ? Look.selectedAccent : Look.foreground
-            opacity: entry.selected ? 1 : 0.75
-            size: Look.px(14)
-          }
-          Label {
-            x: Look.px(40)
-            width: parent.width - x - Look.px(8)
-            anchors.verticalCenter: parent.verticalCenter
-            elide: Text.ElideRight
-            text: panel.t("settings.page." + entry.modelData.name)
-            color: entry.selected ? Look.selectedForeground : Look.foreground
-          }
-          MouseArea {
-            id: entryMouse
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: panel.dock.settingsPage = entry.modelData.name
-          }
+      height: Math.max(0, footer.y - y - Look.px(8))
+      clip: true
+      boundsBehavior: Flickable.StopAtBounds
+      keyNavigationEnabled: false
+      currentIndex: panel.pageIndex
+      highlightMoveDuration: 0
+      Accessible.role: Accessible.PageTabList
+      model: panel.pages
+      delegate: Rectangle {
+        id: entry
+        required property var modelData
+        required property int index
+        readonly property bool selected: index === panel.pageIndex
+        width: sidebar.width
+        height: Math.max(Look.px(28), Math.min(Look.px(38), Math.floor(sidebar.height / panel.pages.length)))
+        Accessible.role: Accessible.PageTab
+        Accessible.name: panel.t("settings.page." + modelData.name)
+        Accessible.selectable: true
+        Accessible.selected: selected
+        Accessible.onPressAction: panel.dock.settingsPage = modelData.name
+        radius: Style.cornerRadius
+        color: selected ? Look.selectedBackground : entryMouse.containsMouse ? Util.alpha(Look.foreground, 0.04) : "transparent"
+        Label {
+          x: Look.px(12)
+          width: Look.px(18)
+          anchors.verticalCenter: parent.verticalCenter
+          horizontalAlignment: Text.AlignHCenter
+          text: Icons.glyph(entry.modelData.icon)
+          color: entry.selected ? Look.selectedAccent : Look.foreground
+          opacity: entry.selected ? 1 : 0.75
+          size: Look.px(14)
+        }
+        Label {
+          x: Look.px(40)
+          width: parent.width - x - Look.px(8)
+          anchors.verticalCenter: parent.verticalCenter
+          elide: Text.ElideRight
+          text: panel.t("settings.page." + entry.modelData.name)
+          color: entry.selected ? Look.selectedForeground : Look.foreground
+        }
+        MouseArea {
+          id: entryMouse
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onClicked: panel.dock.settingsPage = entry.modelData.name
         }
       }
     }
@@ -359,6 +379,7 @@ PanelWindow {
                   outlined: true
                   title: panel.t("settings.remove")
                   Accessible.name: title + " " + folder.modelData.name
+                  Accessible.description: folder.modelData.path
                   onClicked: panel.dock.editFolder(folder.index, null)
                 }
               }
@@ -480,6 +501,9 @@ PanelWindow {
           outlined: true
           chosen: choice.value === modelData
           title: choice.nameOf(modelData)
+          Accessible.role: Accessible.RadioButton
+          Accessible.description: choice.label
+          Accessible.checkable: true
           onClicked: if (choice.option) panel.dock.setOption(choice.option, modelData); else choice.picked(modelData)
         }
       }
@@ -502,11 +526,18 @@ PanelWindow {
     spacing: Look.px(4)
     activeFocusOnTab: true
     function step(by) {
+      if (!visible || !enabled) return
       live = Math.max(from, Math.min(to, Math.round(live) + by))
       if (live !== value) panel.dock.setOption(option, live)
     }
     Keys.onLeftPressed: step(-1)
     Keys.onRightPressed: step(1)
+    Keys.onPressed: function(event) {
+      if (event.key === Qt.Key_Home) step(from - to)
+      else if (event.key === Qt.Key_End) step(to - from)
+      else return
+      event.accepted = true
+    }
     Accessible.role: Accessible.Slider
     Accessible.name: label + " " + Math.round(live) + unit
     Accessible.onDecreaseAction: step(-1)
@@ -562,7 +593,7 @@ PanelWindow {
     property string label
     property string hint
     readonly property bool on: panel.config[option] === true
-    function flip() { panel.dock.setOption(option, !on) }
+    function flip() { if (visible && enabled) panel.dock.setOption(option, !on) }
     activeFocusOnTab: true
     Keys.onPressed: function(event) {
       if ([Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter].indexOf(event.key) < 0) return

@@ -43,7 +43,7 @@ DockRow {
       readonly property int place: row.dockWindow.pins.indexOf(key)
       readonly property bool shown: place >= 0 && place < row.dockWindow.visiblePins
       readonly property bool hovered: mouse.containsMouse && shown && !row.dockWindow.dragging
-      onHoveredChanged: if (hovered) row.dockWindow.hoverIcon(icon, row.dock.nameFor(key)); else row.dockWindow.leaveIcon(icon)
+      onHoveredChanged: if (hovered) row.dockWindow.hoverIcon(icon, mouse.Accessible.name); else row.dockWindow.leaveIcon(icon)
 
       // 0 gone, 1 in place, at the pace of an icon in ui/Section.qml: as an app
       // opens, one trades places with the other and the dock keeps its size.
@@ -94,6 +94,7 @@ DockRow {
       IconMouse {
         id: mouse
         dockWindow: row.dockWindow
+        Accessible.name: row.dock.nameFor(icon.key)
         acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
         onPicked: row.dock.openPin(icon.key, row.dockWindow.monitorWs)
         onNewWindow: row.dock.launch(icon.key)

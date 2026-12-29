@@ -14,12 +14,18 @@ x, y, w, h = rect("Preview")
 left, top, span, _ = layers()["dockside-overlay"]
 assert left <= x and x + w <= left + span
 point((x + w / 2, y + h / 2)); sleep(.35); assert preview()
+# Returning to the number crosses the same gap in the other direction.
+# The picture stays up through both the close and the next hover delay.
+pointer.jump(*spot("Digit", text="3"))
+stays(lambda: shows("Preview", ws=3), True, .6)
 away(); until(preview, False)
-# Reusing the preview surface for a menu must restore the full room.
+# Reusing the preview surface must leave room for the larger menu
+# without drawing the unused ends of the strip.
 open_menu(app("foot"))
-until(lambda: layers()["dockside-overlay"][3] > depth)
-assert layers()["dockside-overlay"][2] == pointer.w
-assert shows("ContextMenu")
+x, y, w, h = rect("ContextMenu")
+left, top, span, expanded = layers()["dockside-overlay"]
+assert expanded > depth and span < pointer.w
+assert left <= x and x + w <= left + span and top <= y and y + h <= top + expanded
 key("Escape"); until(menu, False)
 away(); until(lambda: "dockside-overlay" not in layers(), seconds=4)
 # An icon shows its name.
@@ -50,3 +56,12 @@ open_menu(app("foot")); run("root.sessionLocked = true"); until(menu, False)
 ipc("apps"); ipc("settings"); sleep(.4)
 assert not run("dock.settingsOpen") and "omarchy-dock-apps" not in layers()
 run("root.sessionLocked = false"); until(lambda: shows("AppsButton")); assert not menu()
+
+# A keyboard switch can bring the previewed workspace to the front without
+# moving the pointer. Its picture should no longer cover the actual windows.
+config('{ cursor = { no_warps = true } }')
+point(spot("Section", ws=2)); until(lambda: shows("Preview", ws=2))
+here = ask("cursorpos")
+goto(2); until(lambda: shows("Section", ws=2, active=True))
+until(preview, False)
+assert ask("cursorpos") == here

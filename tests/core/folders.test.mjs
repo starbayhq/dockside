@@ -4,6 +4,50 @@ import { core } from "../load.mjs"
 
 const Folders = core("Folders")
 
+test("duplicate folder names include just enough path for the dock and its menus", () => {
+  const folders = Folders.folders({ folders: [
+    { path: "~/Downloads" }, { path: "~/personal/Reports" }, { path: "~/work/Reports/" },
+    { path: "/a/b/Team/Docs" }, { path: "/c/d/Team/Docs" }, { path: "/Docs" },
+    { path: "~/a", name: "Notes" }, { path: "~/b", name: "Notes" },
+    { path: "/" }, { path: "~/Downloads/" }
+  ] })
+  assert.deepEqual(Folders.folderLabels(folders), [
+    "Downloads", "personal/Reports", "work/Reports", "b/Team/Docs", "d/Team/Docs", "/Docs",
+    "Notes · a", "Notes · b", "/", "Downloads"
+  ])
+  assert.deepEqual(Folders.folderLabels(folders.slice(1, 2)), ["Reports"])
+  assert.equal(folders[2].path, "~/work/Reports/")
+})
+
+test("folder paths keep the current name, the root and the nearest parents that fit", () => {
+  const trail = ["first", "a", "second", "third", "fourth", "a\nlong folder"].map(name => ({ name }))
+  const render = width => Folders.breadcrumbs("Home", trail, width, 2, 4, name => name.length)
+  assert.deepEqual(render(100).map(p => p.depth), [0, 1, 2, 3, 4, 5, 6])
+  const parts = render(19)
+  assert.deepEqual(parts.map(p => [p.depth, p.skipped, p.width]), [[0, false, 4], [5, true, 4], [6, false, 7]])
+  assert.equal(parts.at(-1).name, "a↵long folder")
+  for (let width = 0; width <= 100; ++width) {
+    const shown = render(width)
+    assert.equal(shown.at(-1).depth, 6)
+    assert.ok(shown.every(p => p.width >= 0 && p.width <= p.name.length))
+    assert.ok(shown.reduce((sum, p) => sum + p.width + 2, -2) <= width)
+  }
+})
+
+test("folder keys enter at either end and keep their column across pages", () => {
+  const move = (index, across, down) => Folders.fileStep(index, 14, 4, across, down)
+  assert.equal(Folders.fileStep(-1, 0, 1, 0, -1), -1)
+  assert.equal(move(-1, 0, 1), 0)
+  assert.equal(move(-1, -1, 0), 13)
+  assert.equal(move(0, -1, 0), 0)
+  assert.equal(move(3, 1, 0), 4)
+  assert.equal(move(3, 0, -1), 3)
+  assert.equal(move(3, 0, 2), 11)
+  assert.equal(move(11, 0, 1), 13)
+  assert.equal(move(13, 0, -5), 1)
+  assert.equal(move(12, 0, 1), 12)
+})
+
 test("All drop targets decode local URLs once and reject ambiguous or non-local paths", () => {
   assert.deepEqual(Folders.droppedPaths([
     "file:///tmp/za%C5%BC%C3%B3%C5%82%C4%87%20%23%3F",
@@ -51,7 +95,9 @@ test("invalid folder output never becomes an empty directory or an unsafe path",
   for (const value of ["", "{}", "bad", format([], 1), format([valid, valid, valid, valid]), " ".repeat(131072) + format([])])
     assert.equal(parse(value).failed, true)
   for (const item of [{ name: "" }, { name: ".." }, { name: "a/\nb" }, { name: "a\0b" }, { name: "a".repeat(256) },
-    { dir: 1 }, { size: -1 }, { key: "../evil" }, { key: "a".repeat(32), thumb: "../../outside.png" }])
+    { dir: 1 }, { size: -1 }, { node: 4 }, { node: "bad" }, { node: "1-2", key: "a".repeat(32) },
+    { link: "1-2" }, { node: "1-2", link: "bad" },
+    { key: "../evil" }, { key: "a".repeat(32), thumb: "../../outside.png" }])
     assert.equal(parse(format([{ ...valid, ...item }])).failed, true)
   assert.equal(parse(format([])).failed, false)
   assert.equal(parse(format([valid])).items[0].path, "/file")
@@ -75,9 +121,11 @@ test("only bounded, regular, uncached inputs need preview work", () => {
 
 test("folder rows ignore cache hits but track actual file changes and order", () => {
   const file = { path: "/dir/image.png", dir: false, key: "a".repeat(32), size: 23 }
-  const folder = { path: "/dir/child", dir: true, size: 0 }
+  const folder = { path: "/dir/child", dir: true, size: 0, node: "3-4" }
   const rows = [file, folder]
   assert.ok(Folders.sameFolderRows(rows, [{ ...file, thumb: "local" }, folder]))
+  assert.equal(Folders.sameFolderRows(rows, [file, { ...folder, node: "3-5" }]), false)
+  assert.equal(Folders.sameFolderRows(rows, [file, { ...folder, link: "3-5" }]), false)
   for (const patch of [{ key: "b".repeat(32) }, { size: 12 }, { dir: true }, { path: "/new" }])
     assert.equal(Folders.sameFolderRows(rows, [{ ...file, ...patch }, folder]), false)
   assert.equal(Folders.sameFolderRows(rows, [folder, file]), false)

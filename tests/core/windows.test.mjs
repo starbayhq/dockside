@@ -55,10 +55,24 @@ test("a menu acts on the same window, not on one that took its address", () => {
   assert.equal(Windows.liveMinimized({ address: "0x1", toplevel: handle }, [live]), live)
   assert.equal(Windows.liveMinimized({ address: "0x1", toplevel: { title: "A" } }, [live]), null)
   const rows = Windows.windowChoices([live])
-  assert.deepEqual(rows, [{ toplevel: handle, title: "A", focused: undefined }])
+  assert.deepEqual(rows, [{ toplevel: handle, title: "A" }])
   assert.deepEqual(Windows.liveWindows(rows, [live], "foot", 1), [live])
+  const moved = { ...live, ws: 11 }
+  assert.deepEqual(Windows.liveWindows(rows, [moved], "foot", null), [moved])
   for (const other of [{ ...live, toplevel: { title: "A" } }, { ...live, key: "zen" }, { ...live, ws: 2 }])
     assert.deepEqual(Windows.liveWindows(rows, [other], "foot", 1), [])
+})
+
+test("a menu tracks the same window handles across focus and membership changes", () => {
+  const a = { key: "foot", ws: 1, toplevel: {} }, b = { ...a, toplevel: {} }
+  const remote = { ...a, ws: 11, toplevel: {} }
+  const rows = Windows.windowChoices([a, b])
+  assert.ok(Windows.sameChoices(rows, [b, a, remote], "foot", 1))
+  assert.ok(!Windows.sameChoices(rows, [b, a, remote], "foot", null))
+  assert.ok(!Windows.sameChoices(rows, [a, { ...b, toplevel: {} }], "foot", 1))
+  assert.ok(!Windows.sameChoices(rows, [a], "foot", 1))
+  assert.ok(!Windows.sameChoices([], [remote], "foot", null))
+  assert.ok(Windows.sameChoices([], [remote], "nvim", null))
 })
 
 test("focus and close cancel urgency during the 150 ms grace period, even before the model updates", () => {
@@ -197,19 +211,52 @@ test("edge coverage skips other workspaces and displays, including during monito
   const area = { x: 0, y: 0, width: 1000, height: 800 }
   const monitor = {}
   const here = { ws: 2, monitor, at: [0, 0], size: [500, 800] }
-  const covered = windows => Windows.coversEdge(windows, area, "bottom", 80, 2, monitor)
+  const covered = windows => Windows.edgeClearance(windows, area, "bottom", 80, 500, 2, monitor) === 0
   const elsewhere = [{ ...here, ws: 1 }, { ...here, monitor: {} }]
   assert.equal(covered(elsewhere), false)
   assert.equal(covered([...elsewhere, { ...here, monitor: null }]), true)
   assert.equal(covered([here, { get ws() { assert.fail("already covered") } }]), true)
 })
 
-test("coversEdge sees only windows that reach the strip", () => {
+test("edge clearance is measured from the resting dock center, only inside the edge strip", () => {
   const area = { x: 100, y: 0, width: 1000, height: 800 }
-  assert.equal(Windows.coversEdge([{ at: [100, 0], size: [500, 700] }], area, "bottom", 80), false)
-  assert.equal(Windows.coversEdge([{ at: [100, 0], size: [500, 760] }], area, "bottom", 80), true)
-  assert.equal(Windows.coversEdge([{ at: [1200, 0], size: [500, 800] }], area, "bottom", 80), false)
-  assert.equal(Windows.coversEdge([{ at: null, size: null }], area, "bottom", 80), false)
+  const room = (...windows) => Windows.edgeClearance(windows, area, "bottom", 80, 500)
+  assert.equal(room({ at: [100, 0], size: [500, 700] }), Infinity)
+  assert.equal(room({ at: [100, 0], size: [500, 760] }), 0)
+  assert.equal(room({ at: [1200, 0], size: [500, 800] }), Infinity)
+  assert.equal(room({ at: null, size: null }), Infinity)
+  assert.equal(room({ at: [600, 750], size: [0, 20] }), Infinity)
+  const left = { at: [180, 740], size: [150, 100] }
+  const right = { at: [710, 730], size: [210, 110] }
+  assert.equal(room(left), 270)
+  assert.equal(room(left, right), 110)
+  assert.equal(Windows.edgeClearance([left, right], area, "bottom", 80, 540), 70)
+})
+
+test("a visible floating window can reach a neighboring display, but a scrolling tile cannot", () => {
+  const area = { x: -960, y: -100, width: 960, height: 540 }
+  const other = { activeWorkspace: { id: 11 } }
+  const across = { monitor: other, ws: 11, floating: true, at: [-100, 90], size: [320, 160] }
+  const room = w => Windows.edgeClearance([w], area, "right", 64, 270, 1, {})
+  assert.equal(room(across), 0)
+  assert.equal(room({ ...across, floating: false }), Infinity)
+  assert.equal(room({ ...across, ws: 12 }), Infinity)
+  assert.equal(room({ ...across, at: [0, 90] }), Infinity)
+  assert.equal(room({ ...across, at: [-100, 260] }), 90)
+})
+
+test("special workspaces cover only their own output while open", () => {
+  const monitor = display("DP-1")
+  const terminal = { ws: -1, special: "special:qconsole", monitor }
+  assert.equal(Windows.visibleOn(terminal, 1, monitor), false)
+  for (const name of ["qconsole", "special:qconsole"]) {
+    monitor.lastIpcObject.specialWorkspace = { name }
+    assert.equal(Windows.visibleOn(terminal, 1, monitor), true)
+    assert.equal(Windows.visibleOn(terminal, 1, { ...monitor }), false)
+    assert.equal(Windows.visibleOn({ ...terminal, special: "special:minimized" }, 1, monitor), false)
+    assert.equal(Windows.visibleOn({ ws: 1, monitor }, 1, monitor), true)
+    assert.equal(Windows.visibleOn({ ws: 1, monitor }, 1, { ...monitor }), false)
+  }
 })
 
 test("smart hiding checks only the chosen strip on a rotated and scaled output", () => {
@@ -217,8 +264,8 @@ test("smart hiding checks only the chosen strip on a rotated and scaled output",
   const at = { left: [-720, 600], right: [-20, 600], top: [-400, 120], bottom: [-400, 1380] }
   for (const [edge, point] of Object.entries(at)) {
     for (const other of Object.keys(at))
-      assert.equal(Windows.coversEdge([{ at: point, size: [20, 20] }], area, other, 64), edge === other)
-    assert.ok(!Windows.coversEdge([{ at: [-656, 184], size: [592, 1152] }], area, edge, 64))
+      assert.equal(Number.isFinite(Windows.edgeClearance([{ at: point, size: [20, 20] }], area, other, 64, 360)), edge === other)
+    assert.equal(Windows.edgeClearance([{ at: [-656, 184], size: [592, 1152] }], area, edge, 64, 360), Infinity)
   }
 })
 

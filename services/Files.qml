@@ -129,10 +129,11 @@ Item {
   // On its own from the start: a copy goes on, and says if it failed, when the
   // folder leaves the dock or the shell restarts. The folder's watch sees the
   // files come in.
-  function copyInto(folder, paths) {
+  function copyInto(folder, paths, version) {
     var script = decodeURIComponent(Qt.resolvedUrl("../scripts/copy-into.sh").toString().replace(/^file:\/\//, ""))
     var t = files.dock.t
-    Quickshell.execDetached(["bash", script, "--say", t("drop.copyFailed"), t("drop.cleanupFailed", "%1"),
-      files.expandPath(folder.path)].concat(paths))
+    var args = ["bash", script, "--say", t("drop.copyFailed"), t("drop.cleanupFailed", "%1")]
+    if (version) args.push("--entry", version)
+    Quickshell.execDetached(args.concat(files.expandPath(folder.path), paths))
   }
 }

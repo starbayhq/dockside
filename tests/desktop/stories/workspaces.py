@@ -13,6 +13,11 @@ def number(ws):
     x, y, w, h = rect("Section", ws=ws)
     return x + 12, y + h / 2
 drag(number(3), number(1), drop=False); sleep(.2)
+# A right click during the lift must neither drop the workspace early
+# nor lose the left release and leave the dock stuck in drag mode.
+pointer.button(1, 0x111); pointer.button(0, 0x111)
+stays(lambda: run("dock.dockWindows[0].workspaceDrag.held"), True, .2)
+assert not menu()
 # The lift uses the full headroom, with no jump as the panel expands.
 assert run("""(() => {
     const w = dock.dockWindows[0], drag = w.workspaceDrag

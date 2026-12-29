@@ -11,16 +11,26 @@ Item {
   property string omarchyPath: ""
   readonly property string shellDir: "file://" + (omarchyPath || "/usr/share/omarchy") + "/shell/"
 
-  function openMenu() { Quickshell.execDetached(["omarchy-menu", "toggle", "root"]) }
+  function openMenu() {
+    if (locked) return
+    dock.releaseKeyboard()
+    Quickshell.execDetached(["omarchy-menu", "toggle", "root"])
+  }
   function toggle() {
-    if (!locked && !hatchway.running && !hatchway.queued)
-      hatchway.submit(["timeout", "-k", "1", "4", "omarchy-shell", "hatchway", "toggle"])
+    if (locked) return
+    // The grid already has the keyboard. Asking Hatchway again here can
+    // open a second launcher, or reopen the grid after Escape.
+    if (gridOpen || pending) { dismiss(); return }
+    dock.releaseKeyboard()
+    hatchway.submit(["timeout", "-k", "1", "4", "omarchy-shell", "hatchway", "toggle"])
   }
   readonly property bool locked: dock.sessionLocked
   readonly property bool gridOpen: !!grid.item?.opened
-  onLockedChanged: if (locked) {
-    hatchway.submit(null)
-    if (grid.item && grid.item.opened) grid.item.close()
+  readonly property bool pending: hatchway.current || !!hatchway.queued
+  onLockedChanged: if (locked) dismiss()
+  function dismiss() {
+    if (pending) hatchway.submit(null)
+    if (gridOpen) grid.item.close()
   }
 
   // Fails when there is no Hatchway to answer.
@@ -52,16 +62,16 @@ Item {
   }
   function moveExternalDrag(screen, x, y) {
     dock.dockWindows.forEach(function(w) {
-      if (w) w.gridSlot = w.screen === screen ? w.gridSlotAt(x, y) : -1
+      if (w) w.gridPoint = w.screen === screen ? Qt.point(x, y) : null
     })
   }
   function endExternalDrag() {
-    dock.dockWindows.forEach(function(w) { if (w) w.gridSlot = -1 })
+    dock.dockWindows.forEach(function(w) { if (w) w.gridPoint = null })
   }
   function dropExternalDrag(screen, x, y, key) {
     var w = dock.dockWindows.find(function(w) { return w && w.screen === screen })
-    var slot = w ? w.gridSlotAt(x, y) : -1
-    if (slot >= 0 && key && dock.entry(key)) dock.pinBefore(key, w.pins[slot])
+    var slot = w ? w.gridSlotAt(Qt.point(x, y)) : -1
+    if (slot >= 0 && key && dock.entry(key)) dock.pinBefore(key, w.pins[slot], w.pins[slot - 1])
     endExternalDrag()
   }
 

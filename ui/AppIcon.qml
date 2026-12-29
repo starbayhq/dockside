@@ -37,7 +37,7 @@ Item {
   // Not under a folded stack, where a MouseArea still notices the pointer.
   readonly property bool hovered: mouse.containsMouse && enabled && !dockWindow.dragging
   readonly property string hoverStyle: hovered ? dock.config.hover : ""
-  onHoveredChanged: if (hovered) dockWindow.hoverIcon(icon, dock.nameFor(key)); else dockWindow.leaveIcon(icon)
+  onHoveredChanged: if (hovered) dockWindow.hoverIcon(icon, mouse.Accessible.name); else dockWindow.leaveIcon(icon)
 
   // One of its windows asked for attention and has not been seen since: "pulse"
   // at first, then only marked.
@@ -311,10 +311,11 @@ Item {
   IconMouse {
     id: mouse
     dockWindow: icon.dockWindow
+    Accessible.name: icon.dock.nameFor(icon.key)
     acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
     onPicked: if (icon.item) icon.dock.activate(icon.item)
     onNewWindow: if (icon.item) icon.dock.launch(icon.key)
     onMenu: if (icon.item) icon.dockWindow.menus.openApp(icon, icon.item, icon.ws)
-    onDragged: function(at) { icon.dockWindow.startDrag(at, icon.key, icon.ws, -1) }
+    onDragged: function(at) { icon.dockWindow.startDrag(at, icon.key, icon.ws, -1, icon.windows) }
   }
 }

@@ -14,12 +14,13 @@ Item {
   // On the dock itself, drawn on lighter paper.
   property bool onDock: false
 
-  readonly property string thumbnail: entry ? files.thumbnail(entry) : ""
+  // Removing the last folder can unload Files before its delegates retire.
+  readonly property string thumbnail: entry && files ? files.thumbnail(entry) : ""
   property bool failed: false
   onThumbnailChanged: failed = false
   readonly property bool pictured: thumbnail !== "" && !failed
   // What a drag of it shows.
-  readonly property string source: !entry ? "" : pictured ? thumbnail : files.kindIcon(entry, onDock)
+  readonly property string source: !entry || !files ? "" : pictured ? thumbnail : files.kindIcon(entry, onDock)
 
   Image {
     id: image
@@ -38,7 +39,7 @@ Item {
   }
 
   // The drawings have round corners already, and software rendering can't mask.
-  readonly property real corner: files.radius * width / 128
+  readonly property real corner: files ? files.radius * width / 128 : 0
   Lazy {
     wanted: thumb.corner > 0 && thumb.pictured && image.status === Image.Ready && GraphicsInfo.api !== GraphicsInfo.Software
     file: Qt.resolvedUrl("RoundedMask.qml")
