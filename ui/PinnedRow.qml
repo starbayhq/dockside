@@ -99,7 +99,7 @@ DockRow {
         onPicked: row.dock.openPin(icon.key, row.dockWindow.monitorWs)
         onNewWindow: row.dock.launch(icon.key)
         onMenu: row.dockWindow.menus.openPin(icon, icon.key)
-        onDragged: function(at) { row.dockWindow.startDrag(at, icon.key, -1, -1) }
+        onPickedUp: function(at) { row.dockWindow.startDrag(at, { key: icon.key }) }
       }
     }
   }

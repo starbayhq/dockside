@@ -6,6 +6,7 @@ Card 1.0 Card.qml
 ContextMenu 1.0 ContextMenu.qml
 Divider 1.0 Divider.qml
 DockArt 1.0 DockArt.qml
+DockMouse 1.0 DockMouse.qml
 DockRow 1.0 DockRow.qml
 DockWindow 1.0 DockWindow.qml
 Fade 1.0 Fade.qml
@@ -25,6 +26,7 @@ Logo 1.0 Logo.qml
 singleton Look 1.0 Look.qml
 Menus 1.0 Menus.qml
 MinimizedGroup 1.0 MinimizedGroup.qml
+MinimizedModel 1.0 MinimizedModel.qml
 MinimizedTile 1.0 MinimizedTile.qml
 NameTip 1.0 NameTip.qml
 OverflowMenu 1.0 OverflowMenu.qml

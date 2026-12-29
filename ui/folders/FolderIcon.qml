@@ -62,7 +62,7 @@ Item {
     dockWindow: icon.dockWindow
     hovered: icon.hovered
     target: icon.dropOver
-    opacity: icon.dockWindow.iconDragging && icon.dockWindow.dragFolder === icon.index ? 0.25 : 1
+    opacity: icon.dockWindow.pickup?.folder === icon.index ? 0.25 : 1
 
     SmoothIcon {
       pixels: icon.dockWindow.pixels
@@ -101,6 +101,6 @@ Item {
     Accessible.expanded: icon.open
     onPicked: icon.dockWindow.toggleFolder(icon)
     onMenu: icon.dockWindow.menus.openFolder(icon)
-    onDragged: function(at) { icon.dockWindow.startDrag(at, "", -1, icon.index) }
+    onPickedUp: function(at) { icon.dockWindow.startDrag(at, { folder: icon.index, path: icon.folder.path }) }
   }
 }

@@ -70,3 +70,20 @@ run("""(() => { let g = null; const look = i => { if (named(i) === 'MinimizedGro
   g.subjectChanged.connect(lock); return true })()""")
 window("foot", 1); ipc("minimize"); until(lambda: run("root.sessionLocked")); sleep(1); assert pictures() == 2
 run("root.sessionLocked = false"); until(pictures, 3)
+
+# A hidden stack can lose several windows in one refresh. One returns
+# before Qt can remove the rows. Only that tile should survive the batch.
+kept = run("""(() => {
+    root.sessionLocked = true
+    const tiles = dock.dockWindows[0].minimizedTiles, keep = tiles.at(1)
+    tiles.sync([])
+    if (tiles.at(1)) return null
+    tiles.sync([keep])
+    return keep.address
+})()""")
+assert kept
+until(lambda: run("dock.dockWindows[0].minimizedTiles.count"), 1)
+assert run("dock.dockWindows[0].minimizedTiles.at(0).address") == kept
+run("dock.dockWindows[0].minimizedTiles.sync(dock.minimizedWindows)")
+run("root.sessionLocked = false")
+until(tiles, 3)

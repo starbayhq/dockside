@@ -28,10 +28,7 @@ Item {
   function start(item, at) {
     if (source || dock.spaces.reordering || dockWindow.dragging || item.gone || !dockWindow.canDropOn(item.ws)) return
     dockWindow.dropLeaving(true)
-    dockWindow.menus.close()
-    dockWindow.closeFolder()
-    dockWindow.closePreview()
-    dockWindow.hovered = null
+    dockWindow.prepareDrag()
     dockWindow.holdAnchor(row)
     // The panel can expand inward for the lift. Measure travel relative
     // to the anchored row so resizing the surface cannot move the grab.
@@ -58,10 +55,14 @@ Item {
     offset = valid ? gap.offset : 0
   }
 
+  function sectionIds() {
+    const keys = sections.model, ids = []
+    for (let i = 0; i < keys.count; i++) ids.push(Number(keys.get(i).key))
+    return ids
+  }
+
   function path(target) {
-    var ids = []
-    for (var i = 0; i < sections.count; i++) ids.push(sections.itemAt(i).ws)
-    const path = Workspaces.workspacePath(ids, from, target)
+    const path = Workspaces.workspacePath(sectionIds(), from, target)
     return path.every(id => dockWindow.canDropOn(id)) ? path : []
   }
 
@@ -90,8 +91,32 @@ Item {
 
   Timer { id: returnHome; interval: drag.duration; onTriggered: drag.source = null }
 
-  // The actual delegates now take their translated positions in the row.
-  function landed() {
+  // Hold each display's rows still until Hyprland reports all the new IDs.
+  Connections {
+    target: drag.dock.spaces
+    function onStarted() {
+      for (let i = 0; i < drag.sections.count; i++) {
+        const item = drag.sections.itemAt(i)
+        item.held = { section: item.section, layout: item.layout }
+      }
+    }
+    function onFinished(path) {
+      if (path.length) drag.landed(path)
+      else if (drag.source) drag.cancel()
+      for (let i = 0; i < drag.sections.count; i++) drag.sections.itemAt(i).held = null
+      drag.dockWindow.syncSections()
+    }
+  }
+
+  // Move the delegates, keeping the numbers in their original slots.
+  function landed(path) {
+    const keys = sections.model, ids = sectionIds()
+    const start = ids.indexOf(path[0]), end = ids.indexOf(path[path.length - 1])
+    if (start >= 0 && end >= 0) {
+      keys.move(start, end, 1)
+      for (let i = Math.min(start, end); i <= Math.max(start, end); i++)
+        keys.setProperty(i, "key", String(ids[i]))
+    }
     snap = true
     source = null
     row.forceLayout()

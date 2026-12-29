@@ -259,7 +259,7 @@ def action(name, signal="pressAction"):
     return run(f"""(() => {{
         function find(item) {{
             if (!item.visible || !item.enabled) return false
-            if (["AppsButton", "IconMouse", "MouseArea", "MinimizedTile"].includes(named(item))
+            if (["AppsButton", "IconMouse", "DockMouse", "MouseArea", "MinimizedTile"].includes(named(item))
                     && !item.Accessible.ignored && item.Accessible.name === {json.dumps(name)}) {{
                 item.Accessible.{signal}()
                 return true

@@ -102,7 +102,7 @@ Item {
       width: icon.size
       height: icon.size
       source: icon.dock.iconFor(icon.key)
-      opacity: icon.dockWindow.dragKey === icon.key && icon.dockWindow.dragWs === icon.ws ? 0.25 : 1
+      opacity: icon.dockWindow.pickup?.key === icon.key && icon.dockWindow.pickup.ws === icon.ws ? 0.25 : 1
       scale: icon.hoverStyle === "scale" ? 1.15 : 1
       transformOrigin: icon.dockWindow.popOrigin
       anchors.horizontalCenterOffset: icon.dockWindow.iconOffset * icon.dockWindow.inwardX
@@ -316,6 +316,6 @@ Item {
     onPicked: if (icon.item) icon.dock.activate(icon.item)
     onNewWindow: if (icon.item) icon.dock.launch(icon.key)
     onMenu: if (icon.item) icon.dockWindow.menus.openApp(icon, icon.item, icon.ws)
-    onDragged: function(at) { icon.dockWindow.startDrag(at, icon.key, icon.ws, -1, icon.windows) }
+    onPickedUp: function(at) { icon.dockWindow.startDrag(at, { key: icon.key, ws: icon.ws, windows: icon.windows }) }
   }
 }

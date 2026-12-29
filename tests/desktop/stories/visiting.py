@@ -43,7 +43,7 @@ until(lambda: shows("Preview", ws=2, pictures=False) and shows("", text="On SECO
 run(f"{home}.closePreview()")
 assert run(f"""(() => {{
     const w = {home}, app = w.sectionsById[1].items[0]
-    w.startDrag(Qt.point(0, 0), app.key, 1, -1, app.windows)
+    w.startDrag(Qt.point(0, 0), {{ key: app.key, ws: 1, windows: app.windows }})
     const slot = {slot}
     w.dragAt = slot.mapToItem(w.contentItem, slot.width / 2, slot.height / 2)
     return slot.ws === 2 && w.inside(slot, w.dragAt) && !w.dropSection

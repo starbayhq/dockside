@@ -20,8 +20,8 @@ Item {
   // edge until the drop so it keeps the grab.
   property string moveEdge: ""
   readonly property bool moving: moveEdge !== ""
-  function track(event) {
-    const w = dockWindow, p = mapToItem(w.contentItem, event.x, event.y)
+  function track(p) {
+    const w = dockWindow
     if (w.screen) moveEdge = Config.nearestEdge(w.screenX + p.x, w.screenY + p.y,
       w.screen.width, w.screen.height, dock.positions)
   }
@@ -98,46 +98,24 @@ Item {
     }
   }
 
-  MouseArea {
+  DockMouse {
     id: mouse
-    anchors.fill: parent
-    hoverEnabled: true
+    dockWindow: button.dockWindow
     cursorShape: button.moving ? Qt.ClosedHandCursor : Qt.PointingHandCursor
-    acceptedButtons: Qt.LeftButton | Qt.RightButton
-    property point start
-    property int pressButton: Qt.NoButton
-    property bool dragged: false
-    onPressed: function(event) {
-      if (pressButton !== Qt.NoButton) return
-      if (button.dockWindow.dragging) { event.accepted = false; return }
-      pressButton = event.button
-      start = Qt.point(event.x, event.y)
-      dragged = false
+    function farEnough(distance) { return distance >= Style.space(6) }
+    onPicked: button.dock.openApps()
+    onMenu: button.dockWindow.menus.openSettings(button)
+    onDragged: function(at, first) {
+      if (first) button.dockWindow.resetInteraction()
+      if (first || button.moving) button.track(at)
     }
-    onPositionChanged: function(event) {
-      if (pressButton !== Qt.LeftButton || !(pressedButtons & Qt.LeftButton) || button.dockWindow.obscured) return
-      if (!dragged && Math.hypot(event.x - start.x, event.y - start.y) >= Style.space(6)) {
-        dragged = true
-        button.dockWindow.resetInteraction()
-        button.track(event)
-      } else if (button.moving) button.track(event)
-    }
-    onReleased: function(event) {
-      if (event.button !== pressButton) return
-      pressButton = Qt.NoButton
-      if (button.moving) {
-        button.track(event)
-        const edge = button.moveEdge
-        button.moveEdge = ""
-        if (edge !== button.dockWindow.position) button.dock.setOption("position", edge)
-      } else if (!dragged && containsMouse) {
-        if (event.button === Qt.LeftButton) button.dock.openApps()
-        else button.dockWindow.menus.openSettings(button)
-      }
-    }
-    onCanceled: {
-      pressButton = Qt.NoButton
+    onDropped: function(at) {
+      if (!button.moving) return
+      button.track(at)
+      const edge = button.moveEdge
       button.moveEdge = ""
+      if (edge !== button.dockWindow.position) button.dock.setOption("position", edge)
     }
+    onCanceled: button.moveEdge = ""
   }
 }

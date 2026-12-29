@@ -16,7 +16,7 @@ Item {
   readonly property var dockWindow: group.dockWindow
   readonly property var dock: group.dock
   readonly property bool vertical: group.vertical
-  readonly property var win: dockWindow.minimizedByKey[key] || null
+  readonly property var win: group.tiles.byKey[key] || null
   readonly property string app: win && win.key ? win.key : ""
   readonly property string tooltip: win ? Windows.minimizedTooltip(app ? dock.nameFor(app) : "", win.title) : ""
 
@@ -67,11 +67,7 @@ Item {
     }
   ]
 
-  // Taking the row out of the model from within its own change can crash Qt.
-  function forgetLater() {
-    var w = dockWindow, k = key
-    Qt.callLater(function() { if (w && w.ready) w.forgetMinimized(k) })
-  }
+  function forgetLater() { group.tiles.forgetLater(key) }
   NumberAnimation {
     id: growth
     target: tile

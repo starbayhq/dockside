@@ -12,9 +12,7 @@ Item {
   id: tray
 
   required property var dockWindow
-  // { key, leaving } rows. The dock window keeps a leaving one until its card has
-  // shrunk away.
-  required property var tiles
+  readonly property var tiles: dockWindow.minimizedTiles
   // Cards that are there from the start grow into place too, once the dock is up.
   property bool animateFirst: false
   property bool built: false

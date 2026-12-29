@@ -181,11 +181,11 @@ PanelWindow {
     y: overlay.dockWindow.screenY - overlay.screenY + overlay.dockWindow.dragAt.y - height / 2
     sourceComponent: SmoothIcon {
       readonly property var w: overlay.dockWindow
-      readonly property var folder: overlay.dock.config.folders[w.dragFolder]
+      readonly property var folder: overlay.dock.config.folders[w.pickup?.folder]
       pixels: w.pixels
       width: w.iconSize
       height: w.iconSize
-      source: folder ? overlay.dock.files.folderIcon(folder.icon) : w.dragKey ? overlay.dock.iconFor(w.dragKey) : ""
+      source: folder ? overlay.dock.files.folderIcon(folder.icon) : w.pickup?.key ? overlay.dock.iconFor(w.pickup.key) : ""
       // Let go now and it leaves the dock.
       opacity: w.dropsOff ? 0.4 : 0.9
       scale: w.dropsOff ? 0.82 : 1

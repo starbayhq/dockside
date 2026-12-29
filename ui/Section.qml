@@ -315,10 +315,10 @@ Item {
       }
     }
 
-    MouseArea {
+    DockMouse {
       id: numberMouse
-      anchors.fill: parent
-      acceptedButtons: Qt.LeftButton | Qt.RightButton
+      dockWindow: sec.dockWindow
+      pressSpace: sec.dockWindow.contentItem
       Accessible.role: Accessible.PageTab
       Accessible.name: sec.dockWindow.workspaceName(sec.ws)
       Accessible.ignored: sec.gone
@@ -329,13 +329,9 @@ Item {
       Accessible.onScrollDownAction: if (canVisit()) sec.dock.cycleWorkspace(sec.section, 1, false)
       cursorShape: sec.lifted ? Qt.ClosedHandCursor : Qt.PointingHandCursor
       preventStealing: true
-      property point pressAt
-      property int pressButton: Qt.NoButton
-      property bool moved: false
       // Use the same notch size as Omarchy's workspace buttons. Leave
       // unfinished touchpad gestures behind when moving to another number.
       property real wheelRemainder: 0
-      hoverEnabled: true
       onExited: wheelRemainder = 0
       function canVisit() {
         return visible && !sec.gone && sec.dockWindow.shown && !sec.dockWindow.fitFrozen
@@ -347,39 +343,18 @@ Item {
         wheelRemainder = wheel.remainder
         if (wheel.steps) sec.dock.cycleWorkspace(sec.section, -wheel.steps, true)
       }
-      function at(event) { return mapToItem(sec.dockWindow.contentItem, event.x, event.y) }
-      onPressed: function(event) {
-        // Keep the first grab even before the label has lifted.
-        if (pressButton !== Qt.NoButton) return
-        if (sec.dockWindow.dragging || sec.dock.spaces.reordering) { event.accepted = false; return }
-        pressButton = event.button
-        pressAt = at(event)
-        moved = false
+      onPicked: sec.visit()
+      onMenu: sec.dockWindow.menus.openSettings(labelBox)
+      onDragged: function(at, first) {
+        if (first) sec.sorter.start(sec, pressAt)
+        if (sec.lifted) sec.sorter.move(at)
       }
-      onPositionChanged: function(event) {
-        if (pressButton !== Qt.LeftButton || !(pressedButtons & Qt.LeftButton)) return
-        var p = at(event)
-        if (!moved && Math.hypot(p.x - pressAt.x, p.y - pressAt.y) > 6) {
-          moved = true
-          sec.sorter.start(sec, pressAt)
-        }
-        if (sec.lifted) sec.sorter.move(p)
+      onDropped: function(at) {
+        if (!sec.lifted) return
+        sec.sorter.move(at)
+        sec.sorter.release()
       }
-      onReleased: function(event) {
-        if (event.button !== pressButton) return
-        pressButton = Qt.NoButton
-        if (sec.lifted) {
-          sec.sorter.move(at(event))
-          sec.sorter.release()
-        } else if (!moved && containsMouse) {
-          if (event.button === Qt.RightButton) sec.dockWindow.menus.openSettings(labelBox)
-          else sec.visit()
-        }
-      }
-      onCanceled: {
-        pressButton = Qt.NoButton
-        if (sec.lifted) sec.sorter.cancel()
-      }
+      onCanceled: if (sec.lifted) sec.sorter.cancel()
     }
   }
 

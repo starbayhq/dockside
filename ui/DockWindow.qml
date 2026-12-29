@@ -179,7 +179,7 @@ PanelWindow {
   // if the uncompressed rows fit. Keep its allowance under layout pressure.
   readonly property bool mayOverflow: fit.level > 0 || fit.expandedWidth > availableLength
   readonly property int panelRoom: {
-    if (workspaceDrag.source || (vertical && (files.active || minimized.length || dragWindows))) return tipRoom
+    if (workspaceDrag.source || (vertical && (files.active || minimized.length || pickup?.windows))) return tipRoom
     const names = vertical ? tip.nameWidth : Look.px(26)
     const allNames = vertical ? Math.max(names, tip.overflowWidth) : names
     const fractional = !Number.isInteger(pixelScale)
@@ -221,7 +221,7 @@ PanelWindow {
   // on release, even while a workspace is still sliding into place.
   readonly property bool canCancelDrag: !obscured && (iconDragging || workspaceDrag.held || appsButton.moving)
   onCanCancelDragChanged: {
-    heldMembers = canCancelDrag && !dragWindows ? workspaceMembers() : ""
+    heldMembers = canCancelDrag && !pickup?.windows ? workspaceMembers() : ""
     if (canCancelDrag) dock.dismissLauncher()
   }
   WlrLayershell.keyboardFocus: canCancelDrag ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
@@ -298,15 +298,13 @@ PanelWindow {
   readonly property bool covered: autohide === "always"
     || (autohide === "smart" && (deferRows || coveredAt(fit.width, dockExtent)))
   property bool revealed: false
-  readonly property bool busy: files.active || gridSlot >= 0 || menuOpen || previewOpen || folderOpen || dragging || bodyHover.hovered || welcomeOpen
+  readonly property bool busy: engaged || gridSlot >= 0 || welcomeOpen
   readonly property bool shown: hasItems && !obscured && (!covered || revealed || busy)
-  function updateHide() {
-    if (revealed && !busy && !edgeHover.hovered && !edgeDrop.containsDrag) hideTimer.restart()
-    else hideTimer.stop()
+  Timer {
+    running: window.revealed && !window.busy && !edgeHover.hovered && !edgeDrop.containsDrag
+    interval: 600
+    onTriggered: window.revealed = false
   }
-  onBusyChanged: updateHide()
-  onRevealedChanged: updateHide()
-  Timer { id: hideTimer; interval: 600; onTriggered: window.revealed = false }
   // Passing over the edge is not resting on it.
   Timer { id: revealTimer; interval: 150; onTriggered: window.revealed = true }
   // Windows grow into the room the dock gives up, and Hyprland doesn't say so.
@@ -322,10 +320,7 @@ PanelWindow {
     height: window.vertical ? parent.height : depth
     HoverHandler {
       id: edgeHover
-      onHoveredChanged: {
-        if (hovered) revealTimer.restart(); else revealTimer.stop()
-        window.updateHide()
-      }
+      onHoveredChanged: if (hovered) revealTimer.restart(); else revealTimer.stop()
     }
     // A drag from another app can stay at the edge without normal
     // pointer hover events. Start the grace period only once it leaves.
@@ -333,7 +328,6 @@ PanelWindow {
       id: edgeDrop
       anchors.fill: parent
       onEntered: window.revealed = true
-      onContainsDragChanged: window.updateHide()
     }
   }
 
@@ -394,7 +388,7 @@ PanelWindow {
     if ((workspaceDrag.held || dropsOff || appsButton.moving) && workspaceMembers() !== heldMembers) cancelGesture()
     // A frozen plan can still lose a cell. Don't let the next workspace
     // or the + button slide into the place the user aimed for.
-    else if (dragWindows && fit.ids.some(key => {
+    else if (pickup?.windows && fit.ids.some(key => {
       const section = sectionsById[key]
       return !section || section.items.length < fit.rows[key].count
     })) cancelDrag()
@@ -408,93 +402,36 @@ PanelWindow {
     if (!dock.spaces.reordering) sectionKeys.sync(Workspaces.withLeaving(animateSections ? sectionsInRow() : [], fit.ids))
   }
   // Those with a place in the plan, and those still shrinking.
-  function sectionsInRow() {
+  function sectionsInRow(dropAllLeaving) {
     var keys = []
     for (var i = 0; i < sectionKeys.count; i++) {
       var key = sectionKeys.get(i).key, section = sectionRepeater.itemAt(i)
-      if (fit.rows[key] || section && section.presence > 0) keys.push(key)
+      if (fit.rows[key] || (!dropAllLeaving && section && section.presence > 0)) keys.push(key)
     }
     return keys
   }
   // Those that have shrunk away, or with `now` also those on the way.
   function dropLeaving(now) {
     if (dock.spaces.reordering) return
-    sectionKeys.sync(sectionsInRow().filter(function(key) { return !now || !!window.fit.rows[key] }))
+    sectionKeys.sync(sectionsInRow(now))
   }
 
-  // A whole workspace moves: keep showing the old numbers until Hyprland has
-  // reported all of the new ones.
-  Connections {
-    target: window.dock.spaces
-    function onStarted() {
-      for (var i = 0; i < sectionRepeater.count; i++) {
-        var item = sectionRepeater.itemAt(i)
-        item.held = { section: item.section, layout: item.layout }
-      }
-    }
-    function onFinished(path) {
-      if (path.length) {
-        var ids = []
-        for (var i = 0; i < sectionKeys.count; i++) ids.push(Number(sectionKeys.get(i).key))
-        var from = ids.indexOf(path[0]), to = ids.indexOf(path[path.length - 1])
-        if (from >= 0 && to >= 0) {
-          sectionKeys.move(from, to, 1)
-          for (var j = Math.min(from, to); j <= Math.max(from, to); j++)
-            sectionKeys.setProperty(j, "key", String(ids[j]))
-        }
-        workspaceDrag.landed()
-      } else if (workspaceDrag.source) workspaceDrag.cancel()
-      for (var k = 0; k < sectionRepeater.count; k++) sectionRepeater.itemAt(k).held = null
-      window.syncSections()
-    }
+  readonly property alias minimizedTiles: minimizedTiles
+  MinimizedModel {
+    id: minimizedTiles
+    visibleCount: minimizedLoader.item && !window.obscured ? window.fit.rows.minimized.count : 0
+    onStartedLeaving: window.stackExpanded = false
   }
-
-  // Minimized windows, one that was restored or closed until it has shrunk away
-  // (leaving), when its tile lets go of it (forgetMinimized).
-  ListModel { id: minimizedKeys }
-  property var minimizedByKey: ({})
   readonly property var minimized: dock.minimizedWindows
   onMinimizedChanged: if (ready) syncMinimized()
   function syncMinimized() {
-    var list = minimized
-    if (!list.length && !minimizedKeys.count) return
-    var map = Object.assign({}, minimizedByKey), keys = new Set()
-    list.forEach(function(w, i) {
-      var key = w.address || "window " + i
-      keys.add(key)
-      map[key] = w
-    })
-    minimizedByKey = map
-    var hidden = []
-    for (var j = 0; j < minimizedKeys.count; j++) {
-      var row = minimizedKeys.get(j), gone = !keys.delete(row.key)
-      if (gone && !row.leaving) stackExpanded = false
-      if (row.leaving !== gone) minimizedKeys.setProperty(j, "leaving", gone)
-      if (gone && (j >= fit.rows.minimized.count || !minimizedLoader.item || obscured)) hidden.push(row.key)
-    }
-    keys.forEach(function(k) { minimizedKeys.append({ key: k, leaving: false }) })
-    // Not while the model is still telling its tiles about this change.
-    if (hidden.length) Qt.callLater(function() { if (window) hidden.forEach(window.forgetMinimized) })
+    minimizedTiles.sync(minimized)
     // A tile leaves, usually for an icon that grows at the same pace. Hold the
     // dock itself: holding the tiles would push all the rest aside.
-    if (minimizedKeys.count > list.length && anchorItem === minimizedLoader) {
+    if (minimizedTiles.count > minimized.length && anchorItem === minimizedLoader) {
       releaseAnchor(minimizedLoader)
-      if (list.length) toCenter.stop()
+      if (minimized.length) toCenter.stop()
     }
-  }
-  function forgetMinimized(key) {
-    for (var i = 0; i < minimizedKeys.count; i++) {
-      if (minimizedKeys.get(i).key !== key || !minimizedKeys.get(i).leaving) continue
-      minimizedKeys.remove(i)
-      var map = Object.assign({}, minimizedByKey)
-      delete map[key]
-      minimizedByKey = map
-      return
-    }
-  }
-  function minimizedAt(index) {
-    var row = index >= 0 && index < minimizedKeys.count ? minimizedKeys.get(index) : null
-    return row && !row.leaving ? minimizedByKey[row.key] : null
   }
 
   // Opening an empty workspace or trading active rows leaves pin ownership
@@ -541,7 +478,7 @@ PanelWindow {
           folded: c.collapse && !s.active && (count > 1 || c.collapseSingle) && visit < 0 }
       }),
       button: c.menuButton !== "hidden", pins: pins.length, folders: c.folders.length,
-      minimized: Windows.minimizedGroup(minimizedKeys.count, expanded ? opened.length : opened.indexOf("minimized"), minimized.length)
+      minimized: Windows.minimizedGroup(minimizedTiles.count, expanded ? opened.length : opened.indexOf("minimized"), minimized.length)
     }
   }
   // Moving to a new edge also folds any rows held open by hover.
@@ -550,7 +487,6 @@ PanelWindow {
     return Fit.plan(layoutInput(upright, room, [], false), fit)
   }
   property var fit: Fit.plan(fitInput)
-  property bool plannedVertical: false
   property int heldSlotSize: 0
   readonly property bool fitFrozen: dragging || dock.spaces.reordering || files.active || draggingOut
   // A Behavior that is turned off still finishes the animation it is in, so take
@@ -559,7 +495,6 @@ PanelWindow {
   readonly property bool animateFold: !snapFit && !fitFrozen
   function updateFit() {
     if (!ready || fitFrozen) return
-    plannedVertical = vertical
     var input = fitInput, next = Fit.refit(input, last.fitInput, fit)
     last.fitInput = input
     if (next === fit) return
@@ -572,7 +507,8 @@ PanelWindow {
   onFitInputChanged: {
     // Let both dimensions settle when the dock turns, or fitting to the old
     // thickness would feed a resize back into this.
-    if (plannedVertical !== vertical) Qt.callLater(window.updateFit)
+    if (!ready) return
+    if (last.fitInput?.vertical !== vertical) Qt.callLater(window.updateFit)
     else updateFit()
   }
   onFitFrozenChanged: if (!fitFrozen) updateFit()
@@ -650,7 +586,7 @@ PanelWindow {
   }
   function pickAnchor(p) {
     // Nor while a tile leaves: syncMinimized holds the dock until it is gone.
-    if (workspaceDrag.source || minimizedKeys.count > minimized.length) return
+    if (workspaceDrag.source || minimizedTiles.count > minimized.length) return
     const at = along(p)
     if (anchorItem && centering === 0 && anchorItem.visible) {
       const start = stripStart(anchorItem)
@@ -800,18 +736,13 @@ PanelWindow {
     return Math.max(0, Math.min(fit.pins, pins.length, Math.round((at - pinStart) / cellSize)))
   }
 
-  // An app goes to another workspace with its windows, a kept app to another
-  // place in its row, and that or a folder off the dock.
-  property bool iconDragging: false
+  // Only the pointer moves. Keep the original app { key, ws, windows },
+  // pin { key } or folder { folder, path } together until release.
+  property var pickup: null
   readonly property bool dragging: iconDragging || !!workspaceDrag.source || appsButton.moving
+  readonly property bool iconDragging: !!pickup
   property point dragAt
-  property string dragKey: ""
-  property int dragWs: 0
-  property var dragWindows: null
-  property int dragFolder: -1
-  property string dragPath: ""
-  property bool dragsPin: false
-  readonly property int dragPin: dragsPin ? pins.indexOf(dragKey) : -1
+  readonly property int dragPin: pickup?.key && !pickup.windows ? pins.indexOf(pickup.key) : -1
   // A click can reclaim a slot that's visiting another display. Dragging
   // an app or a number mustn't change anything on the other dock.
   function canDropOn(id) {
@@ -820,57 +751,48 @@ PanelWindow {
   }
   // The section to drop the app on.
   readonly property Item dropSection: {
-    if (!iconDragging || dragFolder >= 0 || dragsPin) return null
+    if (!pickup?.windows) return null
     for (var i = 0; i < sectionRepeater.count; i++) {
       var section = sectionRepeater.itemAt(i)
-      if (!section || !section.section || section.gone || section.ws === dragWs || !inside(section, dragAt)) continue
+      if (!section || !section.section || section.gone || section.ws === pickup.ws || !inside(section, dragAt)) continue
       return canDropOn(section.ws) ? section : null
     }
     return null
   }
   readonly property int newWorkspace: plus.item?.dropTarget ? plus.item.ws : 0
   // Let go now and it leaves the dock.
-  readonly property bool dropsOff: iconDragging && (dragFolder >= 0 || dragsPin)
+  readonly property bool dropsOff: !!pickup && !pickup.windows
     && (across(dragAt) - across(body)) * inward > slotSize + (leading ? dockThickness : 0)
 
-  function startDrag(at, key, ws, folder, windows) {
+  function prepareDrag() {
     menus.close()
     closeFolder()
     closePreview()
     hovered = null
-    dragKey = key
-    dragWs = ws
-    dragWindows = windows || null
-    dragFolder = folder
-    dragPath = dock.config.folders[folder]?.path || ""
+  }
+  function startDrag(at, item) {
+    prepareDrag()
     dragAt = at
-    dragsPin = ws < 0 && folder < 0
-    iconDragging = true
+    pickup = item
   }
   function endDrag(at) {
-    if (!iconDragging) return
+    const item = pickup
+    if (!item) return
     dragAt = at
-    var target = dropSection?.ws || newWorkspace, off = dropsOff, folder = dragFolder, key = dragKey
-    var fresh = newWorkspace > 0
-    var pin = dragPin, place = pin >= 0 && pinLoader.item ? pinLoader.item.to : -1
-    var sameFolder = folder >= 0 && dock.config.folders[folder]?.path === dragPath
-    // Move only the windows picked up and still on that workspace. Letting
-    // go can replace the target delegate as the dock refits.
-    var moving = target && dragWindows ? Windows.liveWindows(dragWindows, dock.windows, key, dragWs) : []
+    // Capture the destination before the row refits and replaces its delegates.
+    const target = dropSection?.ws || newWorkspace, fresh = newWorkspace > 0
+    const off = dropsOff, pin = dragPin
+    const place = pin >= 0 ? pinLoader.item?.to : -1
+    const neighbor = place >= 0 && place !== pin ? pins[place] : ""
     cancelDrag()
-    if (moving.length && screen) dock.moveWindows(moving, target, screen.name, fresh)
-    else if (off && sameFolder) dock.editFolder(folder, null)
-    else if (off && pin >= 0) dock.togglePin(key)
-    else if (place >= 0 && place !== pin) dock.movePin(key, pins[place])
+    if (item.windows && target && screen) {
+      const moving = Windows.liveWindows(item.windows, dock.windows, item.key, item.ws)
+      if (moving.length) dock.moveWindows(moving, target, screen.name, fresh)
+    } else if (off && item.path && dock.config.folders[item.folder]?.path === item.path) dock.editFolder(item.folder, null)
+    else if (off && pin >= 0) dock.togglePin(item.key)
+    else if (neighbor) dock.movePin(item.key, neighbor)
   }
-  function cancelDrag() {
-    iconDragging = false
-    dragKey = ""
-    dragWindows = null
-    dragFolder = -1
-    dragPath = ""
-    dragsPin = false
-  }
+  function cancelDrag() { pickup = null }
   function cancelGesture() {
     cancelDrag()
     if (workspaceDrag.held) workspaceDrag.cancel()
@@ -1054,7 +976,7 @@ PanelWindow {
       // the pointer or pushing another icon into overflow.
       Lazy {
         id: plus
-        wanted: window.iconDragging && !!window.dragWindows && !!window.screen && !window.overflowing
+        wanted: !!window.pickup?.windows && !!window.screen && !window.overflowing
           && window.fit.width + window.fitGap + window.cellSize <= window.availableLength
         visible: !!item && item.ws > 0
         file: Qt.resolvedUrl("WorkspaceTarget.qml")
@@ -1074,10 +996,10 @@ PanelWindow {
       Lazy {
         id: minimizedLoader
         readonly property string key: "minimized"
-        wanted: minimizedKeys.count > 0
+        wanted: minimizedTiles.count > 0
         visible: window.fit.rows.minimized.count > 0 && wanted
         file: Qt.resolvedUrl("MinimizedGroup.qml")
-        values: ({ dockWindow: window, tiles: minimizedKeys, animateFirst: window.ready && window.shown && window.dock.animates })
+        values: ({ dockWindow: window, animateFirst: window.ready && window.shown && window.dock.animates })
         Divider { dockWindow: window; opacity: minimizedLoader.item ? minimizedLoader.item.presence : 0 }
         HoverHandler { id: minimizedHover }
         readonly property bool folded: window.fit.rows.minimized.folded

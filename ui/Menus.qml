@@ -1,8 +1,6 @@
 import QtQuick
 import qs.Commons as Commons
 import "../core/Agents.js" as Agents
-import "../core/Config.js" as Config
-import "../core/Fit.js" as Fit
 import "../core/Folders.js" as Folders
 import "../core/Windows.js" as Windows
 import "../core/Workspaces.js" as Workspaces
@@ -265,7 +263,7 @@ Item {
   function overflowValue(entry) {
     if (entry.kind === "folder") return menus.dock.config.folders[entry.index]
     if (entry.kind === "pin") return dockWindow.pins[entry.index] && { key: dockWindow.pins[entry.index] }
-    if (entry.kind === "minimized") return dockWindow.minimizedAt(entry.index)
+    if (entry.kind === "minimized") return dockWindow.minimizedTiles.at(entry.index)
     if (entry.kind === "app") {
       var section = dockWindow.sectionsById[entry.key]
       return section && section.items[entry.index]
